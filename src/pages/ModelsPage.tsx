@@ -359,6 +359,9 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
                   <label>
                     <input type="checkbox" checked={checked.has(f.name)} onChange={() => toggle(f.name)} />
                     <span className="mono">{f.name}</span>
+                    {/* Size is best-effort (tree endpoint): shown only when
+                        known, so a failed lookup doesn't show `—`. */}
+                    {f.size != null && <span className="mono muted">{fmtBytes(f.size)}</span>}
                     {f.recommended && <span className="badge ok">{t("models.badgeRecommended")}</span>}
                     {f.universal && <span className="badge">{t("models.badgeUniversal")}</span>}
                     {/q2_0\.gguf$/i.test(f.name) && !/g64/i.test(f.name) && (

@@ -39,6 +39,34 @@ struct HfModelInfo {
     siblings: Option<Vec<HfSibling>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct HfTreeEntry {
+    path: String,
+    /// `null` for directories — that is how they are filtered out.
+    size: Option<u64>,
+}
+
+/// Per-file sizes from the repo tree: the `siblings` list only carries
+/// names. Best effort — a failure leaves every size `None` and the list
+/// still works (same philosophy as the metadata cache).
+async fn tree_sizes(repo: &str, token: Option<String>) -> std::collections::HashMap<String, u64> {
+    let url = format!("https://huggingface.co/api/models/{}/tree/main", repo);
+    let mut req = reqwest::Client::new().get(&url);
+    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+        req = req.bearer_auth(t);
+    }
+    match req.send().await.and_then(|r| r.error_for_status()) {
+        Ok(r) => match r.json::<Vec<HfTreeEntry>>().await {
+            Ok(entries) => entries
+                .into_iter()
+                .filter_map(|e| e.size.map(|s| (e.path, s)))
+                .collect(),
+            Err(_) => std::collections::HashMap::new(),
+        },
+        Err(_) => std::collections::HashMap::new(),
+    }
+}
+
 fn quant_of(name: &str, lang: Lang) -> String {
     let lower = name.to_lowercase();
     for q in ["pq2_0", "ptq1_0", "q2_0_g64", "q2_0", "q4_0", "q5_0", "q8_0", "f16"] {
@@ -96,10 +124,14 @@ pub async fn list_remote_files(
     token: Option<String>,
 ) -> Result<Vec<RemoteFile>, String> {
     let lang = lang_of(&app);
+    let token = token.filter(|t| !t.trim().is_empty());
+    // The `siblings` list only carries names; the tree endpoint also
+    // carries the file sizes (best effort — a failure leaves them `None`).
+    let sizes = tree_sizes(&repo, token.clone()).await;
     let url = format!("https://huggingface.co/api/models/{}", repo);
     let mut req = reqwest::Client::new().get(&url);
-    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
-        req = req.bearer_auth(t);
+    if let Some(t) = &token {
+        req = req.bearer_auth(t.clone());
     }
     let info: HfModelInfo = req
         .send()
@@ -121,8 +153,8 @@ pub async fn list_remote_files(
             RemoteFile {
                 recommended: lower.contains("pq2_0"),
                 universal: lower.contains("q2_0_g64") || lower.ends_with("q2_0.gguf"),
+                size: sizes.get(&n).copied(),
                 name: n,
-                size: None,
             }
         })
         .collect();
