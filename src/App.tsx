@@ -20,6 +20,17 @@ const PRESET_KEY = "bonsai.preset";
 const EXTRA_KEY = "bonsai.extraArgs";
 const AUTO_START_SERVER_KEY = "bonsai.autostartServer";
 const ROUTER_KEY = "bonsai.router";
+const ROUTER_MODE_KEY = "bonsai.routerMode";
+
+/// Router mode is on unless the user opted out on the Server tab (the
+/// single-model fallback). Absent key = router mode, the default.
+function loadRouterMode(): boolean {
+  try {
+    return localStorage.getItem(ROUTER_MODE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
 
 /// The router registry is owned by the backend (it writes the preset);
 /// localStorage only mirrors it so the UI has something to show offline.
@@ -51,7 +62,9 @@ function defaultPreset(): SimplePreset {
     threads: 0,
     host: "127.0.0.1",
     port: 8080,
-    reasoning_effort: "xhigh",
+    reasoning_effort: "",
+    enable_thinking: null,
+    sleep_idle_seconds: -1,
     mmproj_path: null,
   };
 }
@@ -72,6 +85,7 @@ export default function App() {
   const [preset, setPresetState] = useState<SimplePreset>(loadPreset);
   const [extraArgs, setExtraArgsState] = useState<Record<string, string>>(loadExtraArgs);
   const [router, setRouterState] = useState<RouterConfig>(loadRouter);
+  const [routerMode, setRouterModeState] = useState<boolean>(loadRouterMode);
   const [autoStartServer, setAutoStartServerState] = useState<boolean>(() => {
     try {
       return localStorage.getItem(AUTO_START_SERVER_KEY) === "1";
@@ -88,6 +102,14 @@ export default function App() {
   const setExtraArgs = (e: Record<string, string>) => {
     setExtraArgsState(e);
     localStorage.setItem(EXTRA_KEY, JSON.stringify(e));
+  };
+  const setRouterMode = (v: boolean) => {
+    setRouterModeState(v);
+    try {
+      localStorage.setItem(ROUTER_MODE_KEY, v ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
   };
   const setAutoStartServer = (v: boolean) => {
     setAutoStartServerState(v);
@@ -123,6 +145,12 @@ export default function App() {
   const stats = useStats(status);
   const [autostart, setAutostartState] = useState<boolean | null>(null);
 
+  // The Router tab is hidden outside router mode: leaving the user on a tab
+  // that is no longer in the nav would strand them there.
+  useEffect(() => {
+    if (tab === "routeur" && !routerMode) setTab("serveur");
+  }, [tab, routerMode]);
+
   useEffect(() => {
     // Converge the backend (tray menu) on the resolved UI language.
     api.setAppLanguage(i18n.language).catch(() => {});
@@ -151,8 +179,9 @@ export default function App() {
           const p = loadPreset();
           const r = loadRouter();
           // Router mode needs no model at launch; single-model mode does.
-          if (r.models.length > 0 || p.model_path) {
-            api.startServer(p, loadExtraArgs(), r).then(setStatus).catch(() => {});
+          const active = loadRouterMode() && r.models.some((m) => m.routed);
+          if (active || p.model_path) {
+            api.startServer(p, loadExtraArgs(), active ? r : EMPTY_ROUTER).then(setStatus).catch(() => {});
           }
         }
       }
@@ -177,19 +206,57 @@ export default function App() {
 
   /// Router mode is on as soon as one model is exposed.
   const hasRouter = router.models.some((m) => m.routed);
+  /// ...unless the user unticked it on the Server tab: that is the opt-in
+  /// for the single-model fallback, so the registry is then left aside.
+  const routerActive = routerMode && hasRouter;
 
-  /// Stop then start with the current configuration. Used after a change
-  /// that only a restart can apply (the router's own CLI flags).
-  const restartServer = async () => {
-    await api.stopServer();
-    const cfg = hasRouter ? router : EMPTY_ROUTER;
-    setStatus(await api.startServer(preset, extraArgs, cfg));
+  /// A router-owned CLI flag is being applied: the server is restarted
+  /// under the user's hands, so the UI has to say so and show any refusal.
+  const [restarting, setRestarting] = useState(false);
+  const [cliError, setCliError] = useState("");
+
+  /// What the router has actually loaded, keyed by local path: the registry
+  /// joins `alias` to the file, the polled activity carries the status. In
+  /// router mode "which model is active" is a runtime fact, not a setting,
+  /// so the Models tab cannot read it from the preset. The alias is what
+  /// `/models/load` and `/models/unload` take.
+  const loadedByPath: Record<string, { alias: string; status: string; active: boolean }> = {};
+  if (routerActive) {
+    for (const m of stats.activity?.models ?? []) {
+      const entry = router.models.find((r) => r.alias === m.alias);
+      if (entry) loadedByPath[entry.model_path] = { alias: entry.alias, status: m.status, active: m.active };
+    }
+  }
+
+  /// Change a router-owned CLI flag. Those are read when the server
+  /// starts, so a running server is restarted right away rather than
+  /// leaving the user a note to act on. The restart uses `next`, not the
+  /// `router` this closure captured — that one is the value *before* the
+  /// change, and the server would come back with the old flag.
+  const setRouterCli = async (patch: Partial<RouterConfig>) => {
+    const next = { ...router, ...patch };
+    setRouterState(next);
+    try {
+      localStorage.setItem(ROUTER_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+    if (!status.running) return;
+    setRestarting(true);
+    try {
+      await api.stopServer();
+      setStatus(await api.startServer(preset, extraArgs, routerMode ? next : EMPTY_ROUTER));
+    } catch (e) {
+      setCliError(String(e));
+    } finally {
+      setRestarting(false);
+    }
   };
 
   const toggleServer = async () => {
     if (status.running) {
       setStatus(await api.stopServer());
-    } else if (hasRouter) {
+    } else if (routerActive) {
       // Router mode: nothing to load, models come with the API calls.
       setStatus(await api.startServer(preset, extraArgs, router));
     } else if (preset.model_path) {
@@ -199,8 +266,16 @@ export default function App() {
     }
   };
 
-  const openHost = preset.host === "0.0.0.0" ? "localhost" : preset.host;
-  const serverUrl =
+  /// Single-model "load": the model *is* the server, so loading it means
+  /// starting the server on it. Selecting first keeps the preset and the
+  /// running command line in agreement. The caller shows the error.
+  const loadLocally = async (path: string) => {
+    const p = { ...preset, model_path: path };
+    setPreset(p);
+    setStatus(await api.startServer(p, extraArgs, EMPTY_ROUTER));
+  };
+
+  const openHost = preset.host === "0.0.0.0" ? "localhost" : preset.host;  const serverUrl =
     status.running && status.port ? `http://${openHost}:${status.port}` : null;
   const openServer = async () => {
     if (!serverUrl) return;
@@ -218,17 +293,22 @@ export default function App() {
         <div className="brand">Bonsai.cpp Manager</div>
         <nav>
           {/* Reading order: the backend provides the binary, the server runs
-              it, then the models it can serve, then how they are routed. */}
-          {[["backend", t("nav.backend")], ["serveur", t("nav.server")], ["modeles", t("nav.models")], ["routeur", t("nav.router")], ["stats", t("nav.stats")], ["logs", t("nav.logs")], ["parametres", t("nav.settings")], ["apropos", t("nav.about")]].map(([id, label]) => (
-            <button key={id as Tab} className={tab === id ? "active" : ""} onClick={() => setTab(id as Tab)}>{label}</button>
-          ))}
+              it, then the models it can serve, then how they are routed.
+              The Router tab only exists in router mode — the single-model
+              fallback ignores the registry entirely, so there is nothing
+              to configure there. */}
+          {([["backend", t("nav.backend")], ["serveur", t("nav.server")], ["modeles", t("nav.models")], ["routeur", t("nav.router")], ["stats", t("nav.stats")], ["logs", t("nav.logs")], ["parametres", t("nav.settings")], ["apropos", t("nav.about")]] as [Tab, string][])
+            .filter(([id]) => id !== "routeur" || routerMode)
+            .map(([id, label]) => (
+              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>
+            ))}
         </nav>
       </aside>
       <div className="main">
         <header className="topbar">
           <span className={`dot ${status.running ? "on" : "off"}`} title={status.running ? t("topbar.runningTitle") : t("topbar.stoppedTitle")} />
-          <span className="muted">{status.running ? `${serverHost(preset, extraArgs)}:${status.port} • pid ${status.pid}` : t("topbar.stopped")}</span>
-          {status.running && hasRouter && (stats.activity?.models ?? []).map((m) => (
+          <span className="muted">{status.running ? `${serverHost(preset, extraArgs)}:${status.port}` : t("topbar.stopped")}</span>
+          {status.running && routerActive && (stats.activity?.models ?? []).map((m) => (
             <span
               key={m.alias}
               className={`chip m-${m.status} ${m.active ? "busy" : ""}`}
@@ -248,23 +328,46 @@ export default function App() {
               {t("topbar.open", { host: serverUrl.replace("http://", "") })}
             </button>
           )}
-          <button onClick={toggleServer} className="primary" disabled={!status.running && !preset.model_path && !hasRouter} title={!status.running && !preset.model_path && !hasRouter ? t("topbar.chooseModelFirst") : ""}>
+          <button onClick={toggleServer} className="primary" disabled={!status.running && !preset.model_path && !routerActive} title={!status.running && !preset.model_path && !routerActive ? t("topbar.chooseModelFirst") : ""}>
             {status.running ? t("topbar.stop") : t("topbar.start")}
           </button>
         </header>
         <main className="content">
           {tab === "backend" && <BackendPage preset={preset} extraArgs={extraArgs} status={status} setServer={setStatus} />}
-          {tab === "modeles" && <ModelsPage selected={preset.model_path} hasRouter={hasRouter} onSelect={(p) => { setPreset({ ...preset, model_path: p }); setTab("serveur"); }} />}
+          {tab === "modeles" && (
+            <ModelsPage
+              selected={preset.model_path}
+              hasRouter={routerActive}
+              loadedByPath={loadedByPath}
+              running={status.running}
+              port={status.port}
+              onSelect={(p) => { setPreset({ ...preset, model_path: p }); setTab("serveur"); }}
+              onStart={loadLocally}
+              onStop={() => { api.stopServer().then(setStatus).catch(() => {}); }}
+            />
+          )}
           {tab === "routeur" && (
             <RouterPage
               router={router}
               setRouter={setRouter}
               saveRouter={saveRouter}
               status={status}
-              onRestart={restartServer}
             />
           )}
-          {tab === "serveur" && <ServerPage preset={preset} setPreset={setPreset} extraArgs={extraArgs} setExtraArgs={setExtraArgs} status={status} setStatus={setStatus} router={router} />}
+          {tab === "serveur" && (
+            <ServerPage
+              preset={preset}
+              setPreset={setPreset}
+              extraArgs={extraArgs}
+              setExtraArgs={setExtraArgs}
+              router={router}
+              routerMode={routerMode}
+              setRouterMode={setRouterMode}
+              setCli={setRouterCli}
+              restarting={restarting}
+              cliError={cliError}
+            />
+          )}
           {tab === "stats" && <StatsPage status={status} stats={stats} />}
           {tab === "logs" && <LogsPage status={status} />}
           {tab === "parametres" && (

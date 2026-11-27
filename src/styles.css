@@ -84,6 +84,17 @@ button {
 button:hover { background: var(--border); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 button:disabled { opacity: 0.55; cursor: default; }
+/* Charger / Décharger never show together, but both appear across rows, so
+   they share a width. `.wsizer` (the longest label) is in the flow and
+   `.wlabel` out of it, so the button is as wide as the longest label in any
+   language — no `min-width` guess, which cannot work here: `box-sizing:
+   border-box` counts the 24px of padding against the `ch`. */
+button.wload { position: relative; }
+.wsizer { visibility: hidden; }
+.wlabel { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+/* Fields the current mode ignores (model-scoped settings while the router
+   runs) stay readable but visibly inert. */
+input:disabled, select:disabled { opacity: 0.5; cursor: default; }
 .tabs { display: flex; gap: 2px; }
 .tabs.small button { padding: 4px 10px; font-size: 12px; background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: var(--text); }
 .tabs.small button.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -109,7 +120,9 @@ button:disabled { opacity: 0.55; cursor: default; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.tbl th, table.tbl td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 table.tbl tr.modified td:first-child { font-weight: 600; }
-table.tbl tr.current td { font-weight: 600; }
+/* Bold marks the row, not its buttons: the action column inherits it and
+   every button of the marked row grows, so the column stops lining up. */
+table.tbl tr.current td:not(.cell-actions) { font-weight: 600; }
 table.tbl tr.current td:first-child { border-left: 3px solid var(--ok); }
 table.tbl td.cell-actions { text-align: right; vertical-align: middle; white-space: nowrap; }
 /* Actions stay side by side: the column may be squeezed by the table, and
@@ -117,6 +130,27 @@ table.tbl td.cell-actions { text-align: right; vertical-align: middle; white-spa
 table.tbl td.cell-actions .row { justify-content: flex-end; margin: 0; flex-wrap: nowrap; }
 table.kv td { padding: 3px 10px 3px 0; }
 table.kv td:first-child { color: var(--muted); white-space: nowrap; }
+/* Info panel under a model row: a circled "i" in the file cell, and the
+   facts it opens. Toggled inline, one at a time — they are tall. */
+button.ibtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; margin-left: 6px; padding: 0;
+  border-radius: 50%; font: italic 600 11px/1 Georgia, serif;
+  color: var(--muted); vertical-align: middle;
+}
+button.ibtn:hover, button.ibtn.on { border-color: var(--accent); color: var(--accent); }
+tr.inforow td { background: var(--bg); padding: 10px 8px; }
+.infopanel { border-left: 3px solid var(--accent); padding-left: 10px; }
+.infopanel dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0 0 8px; }
+.infopanel dl.kv dt { color: var(--muted); }
+.infopanel dl.kv dd { margin: 0; }
+.pills { margin: 4px 0 0; }
+.pill {
+  display: inline-block; margin: 0 5px 4px 0; padding: 1px 8px;
+  border: 1px solid var(--border); border-radius: 9px;
+  color: var(--muted); font-size: 11px;
+}
+.pill.on { border-color: var(--ok); color: var(--ok); }
 .muted { color: var(--muted); }
 .small { font-size: 11px; }
 /* Tight section labels (Stats "live / averages"): no big gap above. */
@@ -150,6 +184,58 @@ input.alias { width: 140px; }
 .checklist li { padding: 3px 0; }
 .checklist label { flex-direction: row; align-items: center; gap: 8px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+/* Reasoning: the two knobs on one line, prefixed, the level pushed to the
+   right edge of its field. Same component on the Server tab and per model
+   in the Router tab. */
+.rc { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.rc-item { display: inline-flex; align-items: center; gap: 5px; }
+.rc-item.level { margin-left: auto; }
+/* Parameter picker: a filter over ~250 flags, each row carrying what
+   `--help` says about it. A flag name alone is not a description. */
+.picker { margin-top: 6px; }
+.picker-list {
+  max-height: 210px; overflow-y: auto; margin-top: 6px;
+  border: 1px solid var(--border); border-radius: 4px;
+}
+.picker-none { margin: 8px 10px; }
+button.picker-row {
+  display: flex; align-items: baseline; gap: 10px; width: 100%;
+  padding: 4px 10px; text-align: left;
+  border: none; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: none;
+}
+button.picker-row:hover { background: var(--border); }
+.picker-desc { flex: 1; min-width: 0; }
+/* Modal: the full parameter catalogue, so it must not grow the page.
+   Its size is a **fixed share of the window**, not content-driven: a
+   shorter list (fewer matches, no section selected) must not shrink the
+   dialog under the user's hands. */
+.backdrop {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(0, 0, 0, 0.45);
+}
+.modal {
+  display: flex; flex-direction: column;
+  height: 78vh; width: min(1100px, 96vw);
+  background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius, 6px);
+}
+.modal-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border-bottom: 1px solid var(--border);
+}
+.modal-head h3 { margin: 0; flex: 1; font-size: 13px; }
+/* One scroll area: the body. The table inside it grows and shrinks, the
+   dialog does not. */
+.modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; }
+.modal-foot { padding: 10px 14px; border-top: 1px solid var(--border); }
+/* The Router tab's per-model row spans the page: a level pushed to its
+   right edge would drift away from the switch it belongs to. There it
+   follows the activation control instead. */
+.router-model .rc-item.level { margin-left: 0; }
+.rc-item select, .rc-item input { min-width: 0; }
+.rc .sub { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .statgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
 .stat {
   background: var(--panel); border: 1px solid var(--border);

@@ -6,6 +6,11 @@ import {
   type RouterConfig, type RouterModel,
 } from "../lib/api";
 import DeferredInput from "./DeferredInput";
+import DefinedParams, { AddParamButton } from "./DefinedParams";
+import ParamModal from "./ParamModal";
+import ReasoningControl from "./ReasoningControl";
+import SchemaBrowser from "./SchemaBrowser";
+import { readReasoning, writeKwarg } from "../lib/chatKwargs";
 
 interface Props {
   router: RouterConfig;
@@ -30,11 +35,6 @@ const PRESET_ONLY_KEYS = ["load-on-startup", "stop-timeout", "dedup-cache-models
 
 function iniKey(flag: string): string {
   return flag.replace(/^-+/, "");
-}
-
-function kindOf(o: HelpOption): string {
-  if (typeof o.kind === "string") return o.kind;
-  return Object.keys(o.kind)[0] ?? "text";
 }
 
 export default function RouterEditor({ router, setRouter, saveRouter, serverPort }: Props) {
@@ -86,6 +86,28 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
 
   const routedCount = router.models.filter((m) => m.routed).length;
 
+  /// Reasoning is a per-model setting: what a model accepts is stated by
+  /// its own chat template (cached HF metadata), so this offers a level
+  /// list, a switch, or free text — whichever the model declares. Same
+  /// component and same field label as the Server tab, on purpose.
+  const effortRow = (file: LocalModel, entry: RouterModel) => {
+    const { level, thinking, editable } = readReasoning(entry.overrides);
+    return (
+      <div style={{ marginBottom: 10 }}>
+        <label>{t("server.reasoning")}
+          <ReasoningControl
+            meta={file.meta}
+            level={level}
+            thinking={thinking}
+            locked={!editable}
+            onLevel={(v) => patchModel(entry.alias, { overrides: writeKwarg(entry.overrides, "reasoning_effort", v.trim()) })}
+            onThinking={(v) => patchModel(entry.alias, { overrides: writeKwarg(entry.overrides, "enable_thinking", v) })}
+          />
+        </label>
+      </div>
+    );
+  };
+
   const patchModel = (alias: string, patch: Partial<RouterModel>) =>
     apply({ ...router, models: router.models.map((m) => (m.alias === alias ? { ...m, ...patch } : m)) });
 
@@ -105,74 +127,40 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
     apply({ ...router, models: [...router.models, created] });
   };
 
-  const setPair = (pairs: [string, string][], key: string, value: string): [string, string][] => {
+  /// Set or clear one override. `undefined` removes it — an empty value
+  /// means *unset*, never a bare flag (a bool is a checkbox, so it is
+  /// always either there or not).
+  ///
+  /// Removal matches the stored key **and** its ini form. Re-deriving the
+  /// key to delete is how a removal silently does nothing: a pair lives
+  /// under its own spelling, and when the two disagree the filter drops
+  /// nothing and the row stays as if untouched.
+  const setPair = (pairs: [string, string][], key: string, value: string | undefined): [string, string][] => {
     const k = iniKey(key);
-    const rest: [string, string][] = pairs.filter(([pk]) => pk !== k);
-    return value === "__UNSET__" ? rest : [...rest, [k, value]];
+    const rest = pairs.filter(([pk]) => pk !== key && pk !== k);
+    return value === undefined || value === "" ? rest : [...rest, [k, value]];
   };
 
-  const overrideRows = (pairs: [string, string][], set: (p: [string, string][]) => void) => (
-    <table className="tbl">
-      <thead>
-        <tr><th>{t("router.colParam")}</th><th>{t("router.colValue")}</th><th /></tr>
-      </thead>
-      <tbody>
-        {pairs.map(([k, v]) => {
-          const opt = options.find((o) => iniKey(o.flag) === k);
-          const kind = opt ? kindOf(opt) : "text";
-          return (
-            <tr key={k}>
-              <td className="mono">{k}</td>
-              <td>
-                {kind === "bool" ? (
-                  <label className="row">
-                    <input
-                      type="checkbox"
-                      checked={v === "true" || v === ""}
-                      onChange={(e) => set(setPair(pairs, k, e.target.checked ? "true" : "__UNSET__"))}
-                    />
-                  </label>
-                ) : (
-                  <DeferredInput
-                    type={kind === "int" || kind === "float" ? "number" : "text"}
-                    placeholder={opt?.default ?? ""}
-                    value={v}
-                    onCommit={(nv) => set(setPair(pairs, k, nv))}
-                  />
-                )}
-              </td>
-              <td>
-                <button onClick={() => set(setPair(pairs, k, "__UNSET__"))}>{t("router.remove")}</button>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
+  /// Which list the catalogue modal is editing: the `[*]` defaults, or one
+  /// alias. One modal at a time, same behaviour for both.
+  type Scope = "*" | string;
+  const [scope, setScope] = useState<Scope | null>(null);
 
-  const picker = (pairs: [string, string][], set: (p: [string, string][]) => void) => (
-    <select
-      value=""
-      onChange={(e) => {
-        const k = e.target.value;
-        if (!k) return;
-        const opt = options.find((o) => iniKey(o.flag) === k);
-        const init: [string, string] = [
-          iniKey(k),
-          kindOf(opt ?? ({} as HelpOption)) === "bool" ? "true" : "",
-        ];
-        set([...pairs, init]);
-      }}
-    >
-      <option value="">{t("router.addParam")}</option>
-      {options
-        .filter((o) => !pairs.some(([k]) => k === iniKey(o.flag)))
-        .map((o) => (
-          <option key={o.flag} value={o.flag}>{o.flag}</option>
-        ))}
-    </select>
-  );
+  const scopedPairs: [string, string][] | null =
+    scope === null
+      ? null
+      : scope === "*"
+        ? router.global
+        : router.models.find((m) => m.alias === scope)?.overrides ?? [];
+
+  /// Set or clear one entry of a scoped list, then persist it. `undefined`
+  /// removes it — an empty value means *unset*, never a bare flag (a bool
+  /// is a checkbox, so it is always either there or not).
+  const writeScoped = (at: Scope, pairs: [string, string][], key: string, value: string | undefined) => {
+    const next = setPair(pairs, key, value);
+    if (at === "*") apply({ ...router, global: next });
+    else patchModel(at, { overrides: next });
+  };
 
   return (
     <section className="card">
@@ -202,8 +190,16 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
       <details open={!routedCount}>
         <summary>{t("router.globals")}</summary>
         <p className="muted small">{t("router.globalsHelp")}</p>
-        {overrideRows(router.global, (p) => apply({ ...router, global: p }))}
-        <div className="row">{picker(router.global, (p) => apply({ ...router, global: p }))}</div>
+        <div className="row">
+          <span className="muted small">{t("server.paramsCount", { n: router.global.length })}</span>
+          <span className="spacer" />
+          <AddParamButton onClick={() => setScope("*")} disabled={!schema} />
+        </div>
+        <DefinedParams
+          entries={router.global}
+          options={options}
+          onSet={(k, v) => writeScoped("*", router.global, k, v)}
+        />
       </details>
 
       {/* --- exposure: every downloaded model, ticked to publish ------- */}
@@ -271,16 +267,39 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
             </div>
             {on && entry && editing === entry.alias && (
               <>
-                {overrideRows(entry.overrides, (p) => patchModel(entry.alias, { overrides: p }))}
+                {effortRow(file, entry)}
                 <div className="row">
-                  {picker(entry.overrides, (p) => patchModel(entry.alias, { overrides: p }))}
+                  <span className="muted small">{t("server.paramsCount", { n: entry.overrides.length })}</span>
+                  <span className="spacer" />
+                  <AddParamButton onClick={() => setScope(entry.alias)} disabled={!schema} />
                 </div>
+                <DefinedParams
+                  entries={entry.overrides}
+                  options={options}
+                  onSet={(k, v) => writeScoped(entry.alias, entry.overrides, k, v)}
+                />
               </>
             )}
           </div>
         );
       })}
-      {schema && <p className="muted small">{t("router.optionsCount", { n: options.length })}</p>}
+
+      <ParamModal
+        open={scope !== null}
+        title={scope === "*" ? t("router.globals") : t("router.paramsOf", { alias: scope ?? "" })}
+        onClose={() => setScope(null)}
+      >
+        {schema && scopedPairs ? (
+          <SchemaBrowser
+            options={options}
+            schema={schema}
+            getValue={(flag) => scopedPairs.find(([k]) => k === iniKey(flag))?.[1]}
+            onSet={(flag, v) => scope && writeScoped(scope, scopedPairs, flag, v)}
+          />
+        ) : (
+          <p className="muted small">{t("server.noSchema")}</p>
+        )}
+      </ParamModal>
     </section>
   );
 }

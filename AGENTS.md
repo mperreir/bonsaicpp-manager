@@ -192,11 +192,126 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - UI: the **Router tab** (`RouterPage` + `RouterEditor`) is the single place
   for routing — it lists **every** downloaded model with a checkbox (ticked
   = exposed, with an editable alias + parameters) plus `models_max` /
-  `sleep_idle_seconds`. The Server tab keeps Simple + Expert only and shows
-  a `server.routerNote` banner while the router is active; the Models tab
-  only downloads/deletes, and its "Utiliser" button appears only when **no**
-  model is routed (single-model fallback). Stats tab shows model chips + a
-  **Modèle** history column, topbar shows a status chip per model.
+  `sleep_idle_seconds`. The Server tab keeps Simple + Expert only; the Models
+  tab only downloads/deletes, and its "Utiliser" button appears only when the
+  router is **not** active (single-model fallback). Stats tab shows model
+  chips + a **Modèle** history column, topbar shows a status chip per model.
+- **A flag name is not a description.** Both places that let you set a
+  `--help` option share one vocabulary, in four components:
+  `ParamValueEditor` (the control for one option: checkbox / enum / number /
+  text), `DefinedParams` (the compact list of what is **set**, with the
+  description and a remove button per row), `SchemaBrowser` (the full
+  catalogue) and `ParamModal` (its shell). The Server tab and the Router tab
+  (`[*]` and per `[alias]`) use the same three, so they cannot drift.
+- **A name cell shows a name, not a value list** (`src/lib/paramHelp.ts`).
+  `--help` writes the whole synopsis on one column-0 line: `--spec-type
+  none,draft-simple,…,ngram-cache` is 139 characters of which 8 are the flag,
+  which widened the name column until the value editor and the description
+  left the dialog. `paramName` keeps a placeholder only when it names the
+  *shape* of the value (`N`, `TYPE`, `START END`, `<user>/<model>[:quant]`)
+  and drops it when it enumerates or is a pattern — a comma, an `enum` kind,
+  or > 24 characters. `aliasHint` shows the **short forms** only
+  (`-hfd`, `-ngld`), never the long alternatives (`--webui-mcp-proxy,
+  --no-ui-mcp-proxy, --no-webui-mcp-proxy` was 74 characters). The values are
+  not lost: they are the `<select>` in the next cell, the raw `--help` dump is
+  in the modal, and the search matches `value_name` too (`draft-simple`).
+  Measured on `prism-b10777`: widest name cell 139 → 51 characters.
+  `kindOf` / `enumValues` live here too — the typing rules and the naming
+  rules are the same knowledge about one option.
+- **Only what is set is listed.** The catalogue lives in the modal, behind
+  an "add a parameter" button; a section stays compact because it shows the
+  defined parameters and nothing else. The search spans **all** sections on
+  purpose — the point is finding a flag whose name you do not know, and a
+  search confined to the open section cannot; sections are extra filters,
+  and "all" is a toggle (clicking it while everything is selected clears
+  them all). The modal takes a **fixed share of the window** (`78vh`,
+  `min(1100px, 96vw)`), never a content height, so a shorter list does not
+  shrink it under the user's hands; `.modal-body` is the only scroll area.
+- **`extraArgs` is keyed by flag, dashes included** (`--ctx-size`), because
+  `preset_to_args` / `router_to_args` push those keys verbatim onto the
+  command line — an ini-style key would emit a broken argument. The Router
+  tab keys its pairs the other way (`ctx-size`), which is the preset's own
+  format; `DefinedParams` accepts both when matching a key to its schema
+  option. Getting this wrong makes the modal show every parameter as unset,
+  **and the remove button do nothing** — the same mismatch, seen twice.
+- **A removal must match the stored key, never a re-derived one.** The pair
+  lives under its own spelling; `filter` it out by that exact key (the code
+  accepts both forms as a safety net, so an orphan from an earlier mismatch
+  cannot survive and emit a flag-less argument). Re-deriving the key to
+  delete is how "Retirer" silently no-ops while the row stays.
+- **Empty value = not set, never a bare flag.** `--metrics` is passed with
+  no value, so "the value is empty" used to mean two things. Now a bool is a
+  checkbox (always present or absent) and an empty field — text, number, or
+  the enum's first entry — **removes** the parameter. That is also how the
+  user cancels an addition.
+- The Server tab has **no Simple/Expert switch** any more: the essential
+  card, then the defined-parameters card. The `--help` schema is loaded on
+  mount (it feeds both), "Re-parse --help" and the raw dump moved into the
+  modal. Editing a value commits on blur/Enter and saves immediately, as
+  before — there is no Apply/Cancel, by choice.
+- **The mode switch lives on the Server tab**: a `server.routerMode`
+  checkbox (default ticked, persisted at `bonsai.routerMode`, absent key =
+  on) in the Simple card. `routerActive = routerMode && hasRouter` is the
+  single condition the whole frontend uses — it decides what `start_server`
+  gets (`router` vs `EMPTY_ROUTER`), the model chips, the Models tab
+  fallback button and the autostart-at-launch path. Unticking it is the
+  opt-in for the single-model line: the registry is left aside, not
+  modified.
+- **A field the current mode ignores is not rendered at all** — no
+  greying, no explanatory paragraph. `router_to_args` reads only `host` and
+  `port` from `SimplePreset`, so the card leads with them (they apply to
+  the server process in both modes), then the idle unload and the
+  models-at-once count. Model, mmproj, `ctx`, `ngl`, `threads` and the
+  reasoning control belong to the preset INI (`[*]` or `[alias]`, Router
+  tab) and disappear in router mode; they come back with their previous
+  values when the box is unticked. Do not re-enable them silently: the fix
+  belongs in the preset, never on the CLI, which would override a per-alias
+  value.
+- **Server state and start/stop live in the top bar only.** They are on
+  every tab, so the Server tab carries no status row and no buttons for
+  them — it starts with the mode banner and the settings cards. The PID is
+  not shown anywhere: host and port are what you act on.
+- **A router-owned CLI flag restarts the server by itself.** `--models-max`
+  and `--sleep-idle-seconds` are read when the server starts, so
+  `App.setRouterCli` stops and starts it instead of leaving the user a note
+  to act on. It restarts with `next`, **not** the `router` its closure
+  captured — that one is the value *before* the change and the server would
+  come back with the old flag (the same stale-closure trap as the preset).
+  No `pendingRestart` flag and no manual restart button: nothing is left to
+  apply later. `--sleep-idle-seconds` is a *server* flag and applies to a
+  single-model server too, so it is shown in both modes; `--models-max`
+  only exists in router mode (a single-model server has no "N models at
+  once"), so its field is rendered only there.
+- **The Router tab only exists in router mode**: unticking the box hides it
+  from the sidebar and bounces the user off it (an effect, or the nav and
+  the content would disagree). It stays visible with **no** model routed —
+  that is where you tick one.
+- **Explicit load/unload** (`router::load_model` / `unload_model` →
+  `POST /models/{load,unload}`, body `{"model": "<alias>"}`, documented in
+  the fork's `tools/server/README.md`). Loading otherwise happens on the
+  first API call naming the model (`load-on-startup` in the preset is the
+  other way in) and unloading on `--sleep-idle-seconds` / `--models-max`;
+  these are the manual forms — preload, or free the VRAM now without
+  touching the other models. The Models tab drives them per row: only a
+  **routed** model has an alias the router knows, so an un-ticked one shows
+  no button. In single-model mode there is no router and the model *is*
+  the server: load = start the server on it, unload = stop it, never both
+  on the same row.
+- **NEVER let "no model selected" discard the model list**
+  (`stats/activity.rs`). `choose_index` picks which model's *flat* numbers
+  the Stats page shows: decoding first, else the last model that served a
+  request. A router that has not served a request since start-up selects
+  **nothing** — and that used to `return Activity::empty(router)`, whose
+  `models` is empty. The statuses come from `GET /models`, not from the
+  traffic, so a fresh router lost them: no topbar chip, and the Models tab
+  had no `loadedByPath` entry, hence **no load/unload button at all**. The
+  early return now keeps `models` and only skips the flat fields. Covered by
+  `no_selection_still_leaves_the_model_list_intact`.
+- **Command line preview**: `build_cmdline` takes the router config and
+  reuses `router_to_args` + `write_preset`, so the line shown is the one
+  that runs (it used to always show `--model`, even in router mode). No
+  validation there — `start_server` is what refuses a preset llama.cpp
+  would reject.
 - **Hot reload vs restart**: everything written in the preset (exposure,
   aliases, per-model overrides, `load-on-startup`, `[*]` defaults) is applied
   to a **running** router by `GET /models?reload=1` — measured on
@@ -215,7 +330,10 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - **Models**: `ModelsPage` takes `selected` (single-model fallback) and
   `hasRouter` → "in use" badge and "Utiliser" only appear when no model is
   routed. Table actions stay on one line (`flex-wrap: nowrap`, see
-  `.cell-actions`).
+  `.cell-actions`). Remote (download-list) sizes come from the repo tree
+  endpoint (`list_remote_files` → `tree_sizes`): the `siblings` list only
+  carries names. Best effort — a failed tree call leaves every size `None`
+  and the list still works; the size is rendered only when known.
 - **Backend page**: installed-backends table first (matches Models layout),
   `BackendPage` takes `preset`/`extraArgs`/`status`/`setServer` from `App` so
   switching default restarts a running server on the new binary with the
@@ -224,6 +342,58 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - **Release**: `npm run tauri build` (tsc + vite + **perMachine** NSIS → admin needed)
   to `src-tauri/target/release/bundle/nsis/*.exe`; LTO release profile, long
   compile (~10-30 min). `cargo check` is warning-free — keep it that way.
+
+## Model metadata (`model_meta.rs`, v0.8)
+
+What we know about a downloaded GGUF, cached at
+`<appdata>/config/model-meta.json` keyed by **absolute path**, and shown by
+the `ⓘ` button in the Models tab (`ModelsPage.panel`).
+
+- **No local GGUF parser**: HF parses the header server-side and returns it
+  as `gguf` in the model info (`?expand[]=gguf&expand[]=cardData&expand[]=tags`
+  — `tags` is **not** returned unless expanded, it was silently empty).
+  Populated at download time (`download_model_file`, best effort: a failed
+  lookup never fails a download) or by hand from the panel (`attachRepo`,
+  also used for files this app did not download). `delete_model_file`
+  forgets the entry.
+- **The cache is a file that outlives the binary — two rules follow.**
+  `ModelMeta` carries `#[serde(default)]`: without it, adding one field
+  silently invalidates *every* entry written by the previous build and all
+  models lose their metadata at once. And `parse_cache` decodes **entry by
+  entry**, dropping a broken one instead of falling back to an empty map:
+  one bad entry (hand-edited, truncated by a crash mid-write, an array
+  written as an object) used to cost every model its panel. Both are
+  covered by tests; keep them that way.
+- **`gguf.total` is NOT a parameter count** — it is the size in bytes of
+  the one GGUF HF parsed (26.9 GB for a 25 GB file). Ignored on purpose;
+  the local file size is shown instead. There is no param count available.
+- **Reasoning efforts are read from the chat template**, never hardcoded:
+  `efforts_from_template` looks for the guard a template needs to reject a
+  bad value (`{% if effort not in ('xhigh','medium','low') %}`). `--reasoning-effort`
+  accepts six values on the CLI but Bonsai 2's template raises on anything
+  but three. Empty result = free text (we cannot vouch for a list), never
+  a guess.
+- **Levels and switch are different features, and a model has one or
+  both.** `reasoning` (from `enable_thinking` / `<think>`) is true for
+  both shipped models; `efforts` is only for the 27B. **9B (`dflash`)
+  never names `reasoning_effort`**: it reasons, and all its template
+  offers is `enable_thinking` (on by default). So `ReasoningControl`
+  shows a level list when there is one, the on/off switch when the model
+  has that, free text only when we know nothing. Both knobs are template
+  kwargs, not llama-server options. **One component, one form**: a single
+  line prefixed `activation` / `niveau` with the level pushed right, used
+  identically by the Server tab's field and by the Router tab's per-model
+  row (both supply the `server.reasoning` field label, and the component
+  emits only `<span>`s — nested `<label>`s are invalid). No `compact` flag:
+  a second form is a second thing to keep in sync.
+- Both knobs travel as `--chat-template-kwargs` (single-model,
+  `preset_to_args` assembles only the keys that are set) or a
+  `chat-template-kwargs` override in `[alias]` (router, per model —
+  `RouterEditor.writeKwarg`, which **merges** into the existing JSON
+  instead of clobbering it, and refuses to touch an unparseable one).
+  Empty = say nothing, the template applies its default.
+- `tools` / `vision` are template signals, not proofs: a vision-capable
+  template still needs a projector GGUF (the pill says so).
 
 ## Conventions / observed pitfalls (do not reintroduce)
 

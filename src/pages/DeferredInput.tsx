@@ -9,6 +9,7 @@ interface Props {
   className?: string;
   title?: string;
   step?: string;
+  disabled?: boolean;
 }
 
 /// Text input that commits **on blur or Enter**, never on keystroke.

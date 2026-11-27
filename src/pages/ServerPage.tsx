@@ -1,48 +1,62 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, serverHost, type HelpSchema, type HelpOption, type RouterConfig, type ServerStatus, type SimplePreset } from "../lib/api";
+import { api, EMPTY_ROUTER, numLocale, type HelpSchema, type ModelMeta, type RouterConfig, type SimplePreset } from "../lib/api";
+import DefinedParams, { AddParamButton } from "./DefinedParams";
+import ParamModal from "./ParamModal";
+import ReasoningControl from "./ReasoningControl";
+import SchemaBrowser from "./SchemaBrowser";
 
 interface Props {
   preset: SimplePreset;
   setPreset: (p: SimplePreset) => void;
   extraArgs: Record<string, string>;
   setExtraArgs: (e: Record<string, string>) => void;
-  status: ServerStatus;
-  setStatus: (s: ServerStatus) => void;
   router: RouterConfig;
+  routerMode: boolean;
+  setRouterMode: (v: boolean) => void;
+  /** Change a router-owned CLI flag. It restarts a running server, so it
+   *  reports back: `restarting` while it happens, `cliError` if the server
+   *  refused. */
+  setCli: (patch: Partial<RouterConfig>) => void;
+  restarting: boolean;
+  cliError: string;
 }
 
-function kindOf(o: HelpOption): string {
-  if (typeof o.kind === "string") return o.kind;
-  const k = Object.keys(o.kind)[0] ?? "text";
-  return k;
-}
+/** Same choices as the Router tab, so the value means the same thing. */
+const SLEEP_IDLE = [-1, 60, 300, 900, 1800];
+const MODELS_MAX = [1, 2, 3, 4, 6, 8, 0];
 
-function enumValues(o: HelpOption): string[] {
-  if (typeof o.kind === "object" && o.kind && "enum" in o.kind) {
-    return (o.kind as { enum: string[] }).enum;
-  }
-  return [];
-}
-
-export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs, status, setStatus, router }: Props) {
-  const [mode, setMode] = useState<"simple" | "expert">("simple");
+export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs, router, routerMode, setRouterMode, setCli, restarting, cliError }: Props) {
   const hasRouter = router.models.some((m) => m.routed);
+  /// The server actually routes only when the mode is on AND a model is
+  /// exposed; otherwise the single-model line runs.
+  const routerActive = routerMode && hasRouter;
   const [schema, setSchema] = useState<HelpSchema | null>(null);
-  const [section, setSection] = useState("");
-  const [search, setSearch] = useState("");
+  const [catalogue, setCatalogue] = useState(false);
   const [cmdline, setCmdline] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  /// Cached per-model metadata, keyed by GGUF path: the effort values a
+  /// model accepts are stated by its own chat template, so the list is
+  /// read, never hardcoded.
+  const [metaMap, setMetaMap] = useState<Record<string, ModelMeta>>({});
   const { t } = useTranslation();
+
+  useEffect(() => {
+    api.modelMetaMap().then(setMetaMap).catch(() => setMetaMap({}));
+  }, []);
+
+  /// The schema feeds the defined-rows' descriptions and the catalogue, so
+  /// it is needed before the first edit, not on demand.
+  useEffect(() => {
+    api.parseHelp().then(setSchema).catch(() => setSchema(null));
+  }, []);
 
   const loadSchema = async () => {
     setBusy("help");
     setError("");
     try {
-      const s = await api.parseHelp();
-      setSchema(s);
-      if (!section && s.sections.length > 0) setSection(s.sections[0]);
+      setSchema(await api.parseHelp());
     } catch (e) {
       setError(t("server.errHelp", { error: String(e) }));
     } finally {
@@ -50,9 +64,28 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
     }
   };
 
+  /// Extra args, keyed by **flag, dashes included** — the backend pushes
+  /// these keys verbatim onto the command line, so `--ctx-size` is the key
+  /// and `ctx-size` would be a broken argument. (The Router tab keys its
+  /// pairs the other way, ini-style; that is the preset's own format.)
+  /// An empty value is *absent*, never a bare flag.
+  ///
+  /// Removal drops both spellings of the key, so a parameter added while
+  /// the two forms disagreed cannot survive as an orphan that never leaves
+  /// the list and emits a flag-less argument.
+  const setExtra = (flag: string, value: string | undefined) => {
+    const ini = flag.replace(/^-+/, "");
+    const next = { ...extraArgs };
+    if (value === undefined) {
+      delete next[flag];
+      delete next[ini];
+    } else next[flag] = value;
+    setExtraArgs(next);
+  };
+
   const refreshCmd = async () => {
     try {
-      setCmdline(await api.buildCmdline(preset, extraArgs));
+      setCmdline(await api.buildCmdline(preset, extraArgs, routerActive ? router : EMPTY_ROUTER));
     } catch {
       /* ignore */
     }
@@ -61,188 +94,134 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
   useEffect(() => {
     refreshCmd();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preset, extraArgs]);
+  }, [preset, extraArgs, router, routerMode]);
 
-  const set = (k: keyof SimplePreset, v: string | number) =>
+  const set = (k: keyof SimplePreset, v: string | number | boolean | null) =>
     setPreset({ ...preset, [k]: v });
 
-  const setExtra = (flag: string, value: string) => {
-    const next = { ...extraArgs };
-    if (value === "__UNSET__") delete next[flag];
-    else next[flag] = value;
-    setExtraArgs(next);
+  /// Idle unload is a *server* flag, valid in both modes: the preset
+  /// carries it for a single-model server, the router's CLI value for the
+  /// router (which wins — llama.cpp precedence).
+  const sleepValue = routerMode ? router.sleep_idle_seconds : preset.sleep_idle_seconds;
+
+  const setSleep = (v: number) => {
+    if (routerMode) setCli({ sleep_idle_seconds: v });
+    else set("sleep_idle_seconds", v);
   };
 
-  const start = async () => {
-    setBusy("start");
-    setError("");
-    try {
-      setStatus(await api.startServer(preset, extraArgs, router));
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const stop = async () => {
-    setBusy("stop");
-    try {
-      setStatus(await api.stopServer());
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const filtered = useMemo(() => {
-    if (!schema) return [];
-    const q = search.toLowerCase();
-    return schema.options.filter(
-      (o) =>
-        (!section || o.section === section) &&
-        (!q || o.flag.toLowerCase().includes(q) || o.description.toLowerCase().includes(q) || o.aliases.some((a) => a.toLowerCase().includes(q))),
-    );
-  }, [schema, section, search]);
-
-  const renderControl = (o: HelpOption) => {
-    const kind = kindOf(o);
-    const val = extraArgs[o.flag];
-    const isSet = val !== undefined;
-    if (kind === "bool") {
-      return (
-        <input
-          type="checkbox"
-          checked={isSet}
-          onChange={(e) => setExtra(o.flag, e.target.checked ? "" : "__UNSET__")}
-        />
-      );
-    }
-    if (kind === "enum") {
-      const vals = enumValues(o);
-      return (
-        <span className="row">
-          <select value={val ?? ""} onChange={(e) => setExtra(o.flag, e.target.value || "__UNSET__")}>
-            <option value="">{t("server.defaultOpt")}</option>
-            {vals.map((v) => (
-              <option key={v} value={v}>{v}</option>
-            ))}
-          </select>
-        </span>
-      );
-    }
-    if (kind === "int" || kind === "float") {
-      return (
-        <input
-          type="number"
-          step={kind === "float" ? "0.01" : "1"}
-          placeholder={o.default ?? t("server.defaultValue")}
-          value={val ?? ""}
-          onChange={(e) => setExtra(o.flag, e.target.value ? e.target.value : "__UNSET__")}
-        />
-      );
-    }
-    return (
-      <input
-        type="text"
-        placeholder={o.default ?? "defaut"}
-        value={val ?? ""}
-        onChange={(e) => setExtra(o.flag, e.target.value ? e.target.value : "__UNSET__")}
-      />
-    );
-  };
+  /// Extra args, ini key -> value, in the order they were added.
+  const definedEntries = useMemo(
+    () => Object.entries(extraArgs) as [string, string][],
+    [extraArgs],
+  );
 
   return (
     <div className="page">
       <h2>{t("server.title")}</h2>
       {error && <div className="alert error">{error}</div>}
 
-      <div className="row">
-        <div className="tabs small">
-          <button className={mode === "simple" ? "active" : ""} onClick={() => setMode("simple")}>{t("server.simple")}</button>
-          <button className={mode === "expert" ? "active" : ""} onClick={() => { setMode("expert"); if (!schema) loadSchema(); }}>{t("server.expert")}</button>
-        </div>
-        <span className={`dot ${status.running ? "on" : "off"}`} />
-        <span className="muted">{status.running ? t("server.running", { host: serverHost(preset, extraArgs), port: status.port, pid: status.pid }) : t("server.stopped")}</span>
-        <span className="spacer" />
-        {!status.running ? (
-          <button
-            onClick={start}
-            disabled={busy === "start" || (!hasRouter && !preset.model_path)}
-            className="primary"
-            title={!hasRouter && !preset.model_path ? t("topbar.chooseModelFirst") : ""}
-          >
-            {busy === "start" ? t("server.starting") : t("server.start")}
-          </button>
-        ) : (
-          <button onClick={stop} disabled={busy === "stop"}>{t("server.stop")}</button>
-        )}
-      </div>
+      {/* No status row and no start/stop button here: the top bar already
+          carries the state and the toggle, on every tab. */}
 
-      {hasRouter && mode === "simple" && (
-        <div className="alert info">{t("server.routerNote")}</div>
+      {routerMode && (
+        <div className="alert info">{hasRouter ? t("server.routerNote") : t("server.routerEmpty")}</div>
+      )}
+      {!routerMode && (
+        <div className="alert info">{t("server.singleModelNote")}</div>
       )}
 
-      {mode === "simple" && (
-        <section className="card">
-          <h3>{t("server.simpleTitle")}</h3>
+      <section className="card">
+        <h3>{t("server.simpleTitle")}</h3>
+        <label className="row">
+            <input type="checkbox" checked={routerMode} onChange={(e) => setRouterMode(e.target.checked)} />
+            <span>{t("server.routerMode")}</span>
+          </label>
+          {/* Host and port come first: they apply to the server process in
+              both modes. Everything else is model-scoped, and in router
+              mode it belongs to the preset INI (`[*]` or `[alias]`, see the
+              Router tab) — `router_to_args` reads nothing else from the
+              Simple preset — so it is not rendered at all there. */}
           <div className="grid2">
-            <label>{t("server.model")}<input value={preset.model_path} onChange={(e) => set("model_path", e.target.value)} className="mono" placeholder={t("server.modelPh")} /></label>
-            <label>{t("server.vision")}<input value={preset.mmproj_path ?? ""} onChange={(e) => set("mmproj_path", e.target.value)} className="mono" placeholder="…-mmproj.gguf" /></label>
-            <label>{t("server.ctx")}<input type="number" value={preset.ctx} onChange={(e) => set("ctx", Number(e.target.value))} /></label>
-            <label>{t("server.layers")}<input type="number" value={preset.ngl} onChange={(e) => set("ngl", Number(e.target.value))} /></label>
-            <label>{t("server.threads")}<input type="number" value={preset.threads} onChange={(e) => set("threads", Number(e.target.value))} /></label>
-            <label>{t("server.port")}<input type="number" value={preset.port} onChange={(e) => set("port", Number(e.target.value))} /></label>
             <label>{t("server.host")}<input value={preset.host} onChange={(e) => set("host", e.target.value)} /></label>
-            <label>{t("server.effort")}
-              <select value={preset.reasoning_effort} onChange={(e) => set("reasoning_effort", e.target.value)}>
-                <option value="xhigh">{t("server.effortXhigh")}</option>
-                <option value="medium">{t("server.effortMedium")}</option>
+            <label>{t("server.port")}<input type="number" value={preset.port} onChange={(e) => set("port", Number(e.target.value))} /></label>
+            {!routerMode && (
+              <>
+                <label>{t("server.model")}<input value={preset.model_path} onChange={(e) => set("model_path", e.target.value)} className="mono" placeholder={t("server.modelPh")} /></label>
+                <label>{t("server.vision")}<input value={preset.mmproj_path ?? ""} onChange={(e) => set("mmproj_path", e.target.value)} className="mono" placeholder="…-mmproj.gguf" /></label>
+                <label>{t("server.ctx")}<input type="number" value={preset.ctx} onChange={(e) => set("ctx", Number(e.target.value))} /></label>
+                <label>{t("server.layers")}<input type="number" value={preset.ngl} onChange={(e) => set("ngl", Number(e.target.value))} /></label>
+                <label>{t("server.threads")}<input type="number" value={preset.threads} onChange={(e) => set("threads", Number(e.target.value))} /></label>
+                <label>{t("server.reasoning")}
+                  <ReasoningControl
+                    meta={metaMap[preset.model_path] ?? null}
+                    level={preset.reasoning_effort}
+                    thinking={preset.enable_thinking}
+                    onLevel={(v) => set("reasoning_effort", v)}
+                    onThinking={(v) => set("enable_thinking", v)}
+                  />
+                </label>
+              </>
+            )}
+            {/* Unloading on idle is a server flag: it applies to a
+                single-model server too, hence its own preset field there
+                and the router's CLI value in router mode. */}
+            <label>{t("router.sleepIdle")}
+              <select value={sleepValue} title={t("router.sleepIdleHelp")} onChange={(e) => setSleep(Number(e.target.value))}>
+                {SLEEP_IDLE.map((v) => (
+                  <option key={v} value={v}>
+                    {v < 0 ? t("router.never") : `${(v / 60).toLocaleString(numLocale())} min`}
+                  </option>
+                ))}
               </select>
             </label>
-          </div>
-          <p className="muted small">{t("server.samplingNote")}</p>
-        </section>
-      )}
-
-      {mode === "expert" && (
-        <section className="card">
-          <h3>{t("server.expertTitle", { cmd: "llama-server --help" })}</h3>
-          <div className="row">
-            <button onClick={loadSchema} disabled={busy === "help"}>{busy === "help" ? t("server.parsing") : t("server.reparse")}</button>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("server.searchPh")} />
-            {schema?.raw_version && <span className="muted small">{schema.raw_version}</span>}
-            {schema && <span className="muted small">{t("server.optionsCount", { n: schema.options.length })}</span>}
-          </div>
-          {schema && (
-            <>
-              <div className="tabs small wrap">
-                {schema.sections.map((s) => (
-                  <button key={s} className={section === s ? "active" : ""} onClick={() => setSection(s)}>{s}</button>
-                ))}
-              </div>
-              <table className="tbl">
-                <thead><tr><th>{t("server.colFlag")}</th><th>{t("server.colValue")}</th><th>{t("server.colDesc")}</th></tr></thead>
-                <tbody>
-                  {filtered.slice(0, 300).map((o) => (
-                    <tr key={o.flag} className={extraArgs[o.flag] !== undefined ? "modified" : ""}>
-                      <td className="mono">{o.flag}{o.value_name ? ` ${o.value_name}` : ""}{o.aliases.length > 0 && <span className="muted"> ({o.aliases.join(", ")})</span>}{extraArgs[o.flag] !== undefined && <span className="badge">{t("server.badgeModified")}</span>}</td>
-                      <td>{renderControl(o)}</td>
-                      <td className="muted small">{o.description}</td>
-                    </tr>
+            {/* How many models the router may hold at once. Meaningless for
+                a single-model server, so it exists in router mode only. */}
+            {routerMode && (
+              <label>{t("router.modelsMax")}
+                <select value={router.models_max} title={t("router.modelsMaxHelp")} onChange={(e) => setCli({ models_max: Number(e.target.value) })}>
+                  {MODELS_MAX.map((v) => (
+                    <option key={v} value={v}>{v === 0 ? t("router.unlimited") : `${v}`}</option>
                   ))}
-                </tbody>
-              </table>
-              {filtered.length > 300 && <p className="muted small">{t("server.limited")}</p>}
-              <details className="muted small">
-                <summary>{t("server.rawHelp", { n: schema.raw.split("\n").length })}</summary>
-                <pre className="log">{schema.raw.slice(0, 20000)}</pre>
-              </details>
-            </>
-          )}
-        </section>
-      )}
+                </select>
+              </label>
+            )}
+          </div>
+          {/* Those two are read when the server starts, so changing one
+              restarts it right away. Say so while it happens — a restart
+              drops whatever was loaded. */}
+          {cliError && <div className="alert error">{cliError}</div>}
+          {restarting && <p className="muted small">{t("router.restarting")}</p>}
+      </section>
+
+      <section className="card">
+        <div className="row">
+          <h3>{t("server.paramsTitle")}</h3>
+          <span className="muted small">{t("server.paramsCount", { n: definedEntries.length })}</span>
+          <span className="spacer" />
+          <AddParamButton onClick={() => setCatalogue(true)} disabled={!schema} />
+        </div>
+        <p className="muted small">{t("server.paramsHelp")}</p>
+        <DefinedParams
+          entries={definedEntries}
+          options={schema?.options ?? []}
+          onSet={setExtra}
+        />
+      </section>
+
+      <ParamModal open={catalogue} title={t("server.paramsTitle")} onClose={() => setCatalogue(false)}>
+        {schema ? (
+          <SchemaBrowser
+            options={schema.options}
+            schema={schema}
+            parsing={busy === "help"}
+            onReparse={loadSchema}
+            getValue={(flag) => extraArgs[flag] ?? extraArgs[flag.replace(/^-+/, "")]}
+            onSet={setExtra}
+          />
+        ) : (
+          <p className="muted small">{t("server.noSchema")}</p>
+        )}
+      </ParamModal>
 
       <section className="card">
         <h3>{t("server.cmdline")}</h3>

@@ -67,11 +67,33 @@ export interface AboutInfo {
   built_at: string;
 }
 
+/// What the Hugging Face repo says about a GGUF. `gguf` in the HF model
+/// info is the header HF parsed server-side, so nothing here is guessed
+/// locally — `efforts` is read from the model's own chat template.
+export interface ModelMeta {
+  repo: string;
+  architecture: string | null;
+  contextLength: number | null;
+  bos: string | null;
+  eos: string | null;
+  license: string | null;
+  baseModel: string[];
+  pipelineTag: string | null;
+  tags: string[];
+  efforts: string[];
+  /// Reasoning exists, levels or not: a template with only
+  /// `enable_thinking` reasons without an effort scale.
+  reasoning: boolean;
+  tools: boolean;
+  vision: boolean;
+  fetchedAt: number;
+}
+
 export interface LocalModel {
   file: string;
   size_bytes: number;
-  repo: string;
   quant: string;
+  meta: ModelMeta | null;
 }
 
 export interface RemoteFile {
@@ -98,6 +120,13 @@ export interface SimplePreset {
   host: string;
   port: number;
   reasoning_effort: string;
+  /// Reasoning switch for a model whose template has no effort scale.
+  /// null = send nothing.
+  enable_thinking: boolean | null;
+  /// Unload the model after this many idle seconds; -1 = never. Applies to
+  /// a single-model server too, hence the preset rather than the routing
+  /// config.
+  sleep_idle_seconds: number;
   mmproj_path: string | null;
 }
 
@@ -255,19 +284,27 @@ export const api = {
     invoke<InstalledBackend[]>("delete_backend", { tag, flavor }),
   parseHelp: () => invoke<HelpSchema>("parse_server_help"),
   listLocalModels: () => invoke<LocalModel[]>("list_local_models"),
+  modelMetaMap: () => invoke<Record<string, ModelMeta>>("model_meta_map"),
+  fetchModelMeta: (path: string, repo: string, token?: string) =>
+    invoke<ModelMeta>("fetch_model_meta", { path, repo, token: token ?? null }),
   listRemoteFiles: (repo: string, token?: string) =>
     invoke<RemoteFile[]>("list_remote_files", { repo, token: token ?? null }),
   downloadModel: (repo: string, filename: string, token?: string) =>
     invoke<string>("download_model_file", { repo, filename, token: token ?? null }),
   deleteModel: (path: string) => invoke<void>("delete_model_file", { path }),
-  buildCmdline: (preset: SimplePreset, extraArgs: Record<string, string>) =>
-    invoke<string[]>("build_cmdline", { preset, extraArgs }),
+  buildCmdline: (preset: SimplePreset, extraArgs: Record<string, string>, router: RouterConfig) =>
+    invoke<string[]>("build_cmdline", { preset, extraArgs, router }),
   startServer: (preset: SimplePreset, extraArgs: Record<string, string>, router: RouterConfig) =>
     invoke<ServerStatus>("start_server", { preset, extraArgs, router }),
   routerConfig: () => invoke<RouterConfig>("router_config"),
   routerValidate: (config: RouterConfig) => invoke<IniError[]>("router_validate", { config }),
   setRouterConfig: (config: RouterConfig) => invoke<IniError[]>("set_router_config", { config }),
   reloadRouter: (port: number) => invoke<[string, string][]>("reload_router_models", { port }),
+  /// `POST /models/load` — router mode: load a model now instead of
+  /// waiting for the first API call that names it.
+  loadModel: (port: number, model: string) => invoke<void>("load_model", { port, model }),
+  /// `POST /models/unload` — free this model's VRAM, leave the others be.
+  unloadModel: (port: number, model: string) => invoke<void>("unload_model", { port, model }),
   stopServer: () => invoke<ServerStatus>("stop_server"),
   serverStatus: () => invoke<ServerStatus>("server_status"),
   serverHealth: (port: number) => invoke<unknown>("server_health", { port }),

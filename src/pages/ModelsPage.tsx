@@ -1,9 +1,21 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { api, fmtBytes, DEFAULT_REPO, type LocalModel, type RemoteFile } from "../lib/api";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, fmtBytes, numLocale, DEFAULT_REPO, type LocalModel, type ModelMeta, type RemoteFile } from "../lib/api";
 
-export default function ModelsPage({ selected, hasRouter, onSelect }: { selected: string; hasRouter: boolean; onSelect: (path: string) => void }) {
+export default function ModelsPage({ selected, hasRouter, loadedByPath, running, port, onSelect, onStart, onStop }: {
+  selected: string;
+  hasRouter: boolean;
+  /// Runtime state of the router, keyed by local path (joined from the
+  /// registry in `App`). Empty when the router is off or stopped.
+  loadedByPath: Record<string, { alias: string; status: string; active: boolean }>;
+  running: boolean;
+  port: number | null;
+  onSelect: (path: string) => void;
+  onStart: (path: string) => Promise<void>;
+  onStop: () => void;
+}) {
   const [local, setLocal] = useState<LocalModel[]>([]);
   const [repo, setRepo] = useState(DEFAULT_REPO);
   const [token, setToken] = useState("");
@@ -12,6 +24,10 @@ export default function ModelsPage({ selected, hasRouter, onSelect }: { selected
   const [busy, setBusy] = useState("");
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  /// Which info panel is open (one at a time: they are tall).
+  const [open, setOpen] = useState<string | null>(null);
+  /// Repo being attached by hand, per file.
+  const [attach, setAttach] = useState<Record<string, string>>({});
   const { t } = useTranslation();
 
   const refreshLocal = async () => {
@@ -90,6 +106,153 @@ export default function ModelsPage({ selected, hasRouter, onSelect }: { selected
     setChecked(next);
   };
 
+  /// Ask HF about a repo we did not download ourselves, then cache it.
+  const attachRepo = async (path: string) => {
+    const value = (attach[path] ?? "").trim().replace(/^https?:\/\/huggingface\.co\//, "");
+    if (!value) return;
+    setBusy(path);
+    setError("");
+    try {
+      await api.fetchModelMeta(path, value, token || undefined);
+      await refreshLocal();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /// Load / unload one model.
+  ///
+  /// Router mode: `POST /models/{load,unload}`, per model, by alias — the
+  /// router keeps serving everything else. Single-model mode: there is no
+  /// router, the model *is* the server, so loading means starting the
+  /// server on it and unloading means stopping it.
+  const act = async (m: LocalModel, action: "load" | "unload") => {
+    setBusy(m.file);
+    setError("");
+    try {
+      const alias = loadedByPath[m.file]?.alias;
+      if (hasRouter && port != null && alias) {
+        await (action === "load" ? api.loadModel(port, alias) : api.unloadModel(port, alias));
+      } else if (action === "load") {
+        await onStart(m.file);
+      } else {
+        onStop();
+      }
+      await refreshLocal();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  /// Can this row be loaded / unloaded right now?
+  const canLoad = (m: LocalModel): boolean => {
+    if (busy === m.file) return false;
+    if (hasRouter) {
+      const l = loadedByPath[m.file];
+      // Only a routed model has an alias the router knows; and the router
+      // has to be up to answer at all.
+      return !!l && running && port != null && l.status !== "loaded" && l.status !== "loading";
+    }
+    // Single-model: every row offers "load" except the running one, which
+    // offers "unload" instead — never both on the same row.
+    return !(running && m.file === selected);
+  };
+
+  const canUnload = (m: LocalModel): boolean => {
+    if (busy === m.file) return false;
+    if (hasRouter) {
+      const l = loadedByPath[m.file];
+      return !!l && running && port != null && l.status === "loaded";
+    }
+    return running && m.file === selected;
+  };
+
+  /// Open a repo page in the system browser (an <a href> would navigate
+  /// the webview itself, which is not what we want from a desktop app).
+  const openHf = (repo: string) => {
+    openUrl(`https://huggingface.co/${repo}`).catch(() => {});
+  };
+
+  const panel = (m: LocalModel) => {
+    const meta: ModelMeta | null = m.meta;
+    return (
+      <div className="infopanel">
+        {meta ? (
+          <>
+            <dl className="kv">
+              <dt>{t("models.mRepo")}</dt>
+              <dd>
+                <a
+                  href={`https://huggingface.co/${meta.repo}`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openHf(meta.repo);
+                  }}
+                >
+                  {meta.repo}
+                </a>
+              </dd>
+              {meta.architecture && (<><dt>{t("models.mArch")}</dt><dd className="mono">{meta.architecture}</dd></>)}
+              {meta.contextLength != null && (<><dt>{t("models.mContext")}</dt><dd>{meta.contextLength.toLocaleString(numLocale())}</dd></>)}
+              {meta.license && (<><dt>{t("models.mLicense")}</dt><dd>{meta.license}</dd></>)}
+              {meta.baseModel.length > 0 && (<><dt>{t("models.mBase")}</dt><dd>{meta.baseModel.join(", ")}</dd></>)}
+              {meta.pipelineTag && (<><dt>{t("models.mTask")}</dt><dd>{meta.pipelineTag}</dd></>)}
+            </dl>
+            <div className="pills">
+              {meta.tools && <span className="pill on">{t("models.capTools")}</span>}
+              {meta.efforts.length > 0 ? (
+                <span className="pill on" title={t("models.capEffortTitle")}>
+                  {t("models.capEffort", { list: meta.efforts.join(" / ") })}
+                </span>
+              ) : meta.reasoning ? (
+                // Reasoning without levels: the template only has the
+                // `enable_thinking` switch.
+                <span className="pill on" title={t("models.capReasoningToggleTitle")}>
+                  {t("models.capReasoningToggle")}
+                </span>
+              ) : (
+                <span className="pill">{t("models.capNoReasoning")}</span>
+              )}
+              {meta.vision && <span className="pill" title={t("models.capVisionTitle")}>{t("models.capVision")}</span>}
+              {!meta.vision && <span className="pill">{t("models.capNoVision")}</span>}
+              {/* HF tags: the family and the traits the publisher put on
+                  the repo (ternary, 2-bit, hybrid-attention…). The
+                  `license:`/`base_model:`/`region:` prefixes are structured
+                  and already have their own row; the rest is capped, HF
+                  returns 25 of them for a GGUF repo. */}
+              {meta.tags
+                .filter((tag) => !tag.startsWith("license:") && !tag.startsWith("base_model:") && !tag.startsWith("region:"))
+                .slice(0, 8)
+                .map((tag) => (
+                  <span key={tag} className="pill">{tag}</span>
+                ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted small">{t("models.mNoMeta")}</p>
+            <div className="row">
+              <input
+                className="mono grow"
+                value={attach[m.file] ?? ""}
+                onChange={(e) => setAttach({ ...attach, [m.file]: e.target.value })}
+                placeholder="owner/repo"
+                onKeyDown={(e) => { if (e.key === "Enter") attachRepo(m.file); }}
+              />
+              <button onClick={() => attachRepo(m.file)} disabled={busy === m.file || !(attach[m.file] ?? "").trim()}>
+                {busy === m.file ? t("models.mFetching") : t("models.mAttach")}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="page">
       <h2>{t("models.title")}</h2>
@@ -103,22 +266,72 @@ export default function ModelsPage({ selected, hasRouter, onSelect }: { selected
           <table className="tbl">
             <thead><tr><th>{t("models.colFile")}</th><th>{t("models.colQuant")}</th><th>{t("models.colSize")}</th><th></th></tr></thead>
             <tbody>
-              {local.map((m) => (
-                <tr key={m.file} className={m.file === selected ? "current" : ""}>
-                  <td className="mono">{m.file.split(/[/\\]/).pop()}{m.file === selected && !hasRouter && <span className="badge ok">{t("models.badgeUsed")}</span>}</td>
-                  <td><code>{m.quant}</code></td>
-                  <td>{fmtBytes(m.size_bytes)}</td>
-                  <td className="cell-actions">
-                    <div className="row">
-                      {/* In router mode the client picks the model per
-                          request: there is nothing to "use" from here,
-                          exposure is managed in the Server tab. */}
-                      {!hasRouter && <button onClick={() => onSelect(m.file)}>{t("models.use")}</button>}
-                      <button onClick={() => remove(m.file)}>{t("common.delete")}</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {local.map((m) => {
+                const loaded = loadedByPath[m.file];
+                // The highlight means "this is what the server serves":
+                // in single-model mode the preset says so, in router mode
+                // only the router's own view does.
+                const current = hasRouter ? loaded?.status === "loaded" : m.file === selected;
+                return (
+                <Fragment key={m.file}>
+                  <tr className={current ? "current" : ""}>
+                    <td className="mono">
+                      {m.file.split(/[/\\]/).pop()}
+                      {!hasRouter && m.file === selected && <span className="badge ok">{t("models.badgeUsed")}</span>}
+                      {hasRouter && loaded && (
+                        <span
+                          className={`badge${loaded.status === "loaded" ? " ok" : loaded.status === "loading" ? " warn" : ""}`}
+                          title={t("models.loadedTitle")}
+                        >
+                          {t(`router.statusShort.${loaded.status}`)}
+                        </span>
+                      )}
+                      <button
+                        className={`ibtn${open === m.file ? " on" : ""}`}
+                        title={t("models.infoTitle")}
+                        onClick={() => setOpen(open === m.file ? null : m.file)}
+                      >
+                        i
+                      </button>
+                    </td>
+                    <td><code>{m.quant}</code></td>
+                    <td>{fmtBytes(m.size_bytes)}</td>
+                    <td className="cell-actions">
+                      <div className="row">
+                        {/* In router mode the client picks the model per
+                            request: there is nothing to "use" from here,
+                            exposure is managed in the Server tab. */}
+                        {!hasRouter && <button onClick={() => onSelect(m.file)}>{t("models.use")}</button>}
+                        {/* Load and unload never show together (one is the
+                            other's opposite), yet both appear across rows,
+                            so they must share a width. The longest label
+                            sits in the flow as a hidden sizer: each button
+                            is then exactly as wide as "Décharger", whatever
+                            the language. */}
+                        {canLoad(m) && (
+                          <button className="wload" onClick={() => act(m, "load")} title={hasRouter ? t("models.loadTitle") : t("models.loadStartTitle")}>
+                            <span className="wsizer" aria-hidden="true">{t("models.unload")}</span>
+                            <span className="wlabel">{busy === m.file ? t("models.working") : t("models.load")}</span>
+                          </button>
+                        )}
+                        {canUnload(m) && (
+                          <button className="wload" onClick={() => act(m, "unload")} title={hasRouter ? t("models.unloadTitle") : t("models.unloadStopTitle")}>
+                            <span className="wsizer" aria-hidden="true">{t("models.unload")}</span>
+                            <span className="wlabel">{t("models.unload")}</span>
+                          </button>
+                        )}
+                        <button onClick={() => remove(m.file)}>{t("common.delete")}</button>
+                      </div>
+                    </td>
+                  </tr>
+                  {open === m.file && (
+                    <tr className="inforow">
+                      <td colSpan={4}>{panel(m)}</td>
+                    </tr>
+                  )}
+                </Fragment>
+                );
+              })}
             </tbody>
           </table>
         )}
