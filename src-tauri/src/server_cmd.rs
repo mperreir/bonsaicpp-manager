@@ -30,7 +30,22 @@ pub struct SimplePreset {
     pub host: String,
     pub port: u16,
     pub reasoning_effort: String,
+    /// Reasoning switch for a model whose template has no effort scale.
+    /// `None` = send nothing.
+    #[serde(default)]
+    pub enable_thinking: Option<bool>,
+    /// Unload the model after this many idle seconds; `-1` = never. It is
+    /// a server flag, not a router one: it also applies to a single-model
+    /// server, which is why it lives in the preset and not in the routing
+    /// config. In router mode the CLI value from `RouterConfig` wins.
+    #[serde(default = "default_sleep_idle")]
+    pub sleep_idle_seconds: i32,
     pub mmproj_path: Option<String>,
+}
+
+/// `-1` = never sleep (llama.cpp's own default for `--sleep-idle-seconds`).
+fn default_sleep_idle() -> i32 {
+    -1
 }
 
 impl Default for SimplePreset {
@@ -42,7 +57,9 @@ impl Default for SimplePreset {
             threads: 0, // 0 = auto
             host: "127.0.0.1".to_string(),
             port: 8080,
-            reasoning_effort: "xhigh".to_string(),
+            reasoning_effort: String::new(), // "" = the template's own default
+            enable_thinking: None,
+            sleep_idle_seconds: -1,
             mmproj_path: None,
         }
     }
@@ -57,9 +74,24 @@ fn preset_to_args(p: &SimplePreset) -> Vec<String> {
         "--port".to_string(),
         p.port.to_string(),
         "--metrics".to_string(), // required for the Stats screen
-        "--chat-template-kwargs".to_string(),
-        format!("{{\"reasoning_effort\":\"{}\"}}", p.reasoning_effort),
     ];
+    // Chat-template kwargs, built only from what is set: an empty field
+    // means "say nothing" and the template applies its own default. The
+    // two keys are alternatives — a model either has an effort scale or
+    // only the switch (Bonsai 2 9B), never both — and the UI offers
+    // whichever the model's own template declares.
+    let mut kwargs: Vec<String> = Vec::new();
+    let effort = p.reasoning_effort.trim();
+    if !effort.is_empty() {
+        kwargs.push(format!("\"reasoning_effort\":\"{effort}\""));
+    }
+    if let Some(on) = p.enable_thinking {
+        kwargs.push(format!("\"enable_thinking\":{on}"));
+    }
+    if !kwargs.is_empty() {
+        a.push("--chat-template-kwargs".to_string());
+        a.push(format!("{{{}}}", kwargs.join(",")));
+    }
     if p.ctx > 0 {
         a.push("--ctx-size".to_string());
         a.push(p.ctx.to_string());
@@ -77,6 +109,13 @@ fn preset_to_args(p: &SimplePreset) -> Vec<String> {
             a.push("--mmproj".to_string());
             a.push(mm.clone());
         }
+    }
+    // A server flag, not a routing one: a single-model server sleeps too.
+    // In router mode `router_to_args` emits the value from `RouterConfig`,
+    // which wins over anything left here (llama.cpp: CLI > preset).
+    if p.sleep_idle_seconds >= 0 {
+        a.push("--sleep-idle-seconds".to_string());
+        a.push(p.sleep_idle_seconds.to_string());
     }
     a
 }
@@ -138,11 +177,23 @@ fn extract_preset_error(log_text: &str) -> Option<String> {
     })
 }
 
+/// Arguments the server would be launched with, router path included: the
+/// preview in the UI must show the line that actually runs, so this reuses
+/// `router_to_args` rather than re-deriving it. No validation here (that
+/// belongs to `start_server`, which refuses an invalid preset).
 #[tauri::command]
 pub async fn build_cmdline(
+    app: AppHandle,
     preset: SimplePreset,
     extra_args: HashMap<String, String>,
+    router: Option<RouterConfig>,
 ) -> Result<Vec<String>, String> {
+    let router_mode = router.as_ref().map(|r| r.is_router()).unwrap_or(false);
+    if router_mode {
+        let cfg = router.as_ref().unwrap();
+        let ini = crate::router::write_preset(&app, cfg)?;
+        return Ok(router_to_args(cfg, &preset, &extra_args, &ini));
+    }
     let mut args = preset_to_args(&preset);
     for (k, v) in extra_args {
         args.push(k);

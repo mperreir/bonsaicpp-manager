@@ -102,6 +102,9 @@ pub enum Msg {
     HttpStatus(String),
     Stream(String),
     RepoPrivate(String),
+    /// The attached HF repo publishes no GGUF, so it says nothing about
+    /// the file it would describe.
+    RepoNoGguf(String),
     ModelsPathOutside,
     GpuNoneDxgi,
     PdhCounterUnavailable,
@@ -262,6 +265,13 @@ pub fn msg(lang: Lang, m: Msg) -> String {
                 format!("repo introuvable ou privé : {e}")
             }
         }
+        Msg::RepoNoGguf(r) => {
+            if en {
+                format!("{r} publishes no GGUF model: nothing to read about this file")
+            } else {
+                format!("{r} ne publie aucun modèle GGUF : rien à dire sur ce fichier")
+            }
+        }
         Msg::ModelsPathOutside => {
             if en {
                 "path outside the models folder".to_string()
@@ -367,6 +377,7 @@ mod tests {
             Msg::HttpStatus("x".into()),
             Msg::Stream("x".into()),
             Msg::RepoPrivate("x".into()),
+            Msg::RepoNoGguf("o/r".into()),
             Msg::ModelsPathOutside,
             Msg::BuildUnknown,
             Msg::GpuNoneDxgi,

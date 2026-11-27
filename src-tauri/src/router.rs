@@ -458,6 +458,58 @@ pub async fn reload_router_models(port: u16) -> Result<Vec<(String, String)>, St
     Ok(crate::stats::endpoint::parse_models_list(&v))
 }
 
+/// `POST /models/{load,unload}` — act on one model, router mode only.
+///
+/// Loading normally happens on the first API call that names the model
+/// (`load-on-startup` in the preset is the other way in), and unloading
+/// happens on `--sleep-idle-seconds` / `--models-max` eviction. These are
+/// the explicit forms: preload so the first request is not slow, or free
+/// the VRAM now without touching the other models.
+///
+/// `model` is the alias — the same name `/models` lists and `?model=`
+/// takes, which is the INI section name.
+async fn model_action(port: u16, action: &str, model: &str) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let url = format!("http://127.0.0.1:{port}/models/{action}");
+    let resp = client
+        .post(&url)
+        .json(&serde_json::json!({ "model": model }))
+        .send()
+        .await
+        .map_err(|e| format!("/models/{action}: {e}"))?;
+    // Read the body whatever the status: on a refusal it carries the
+    // server's own wording, which is more useful than our own text.
+    let text = resp.text().await.unwrap_or_default();
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(v) if v.get("success").and_then(|s| s.as_bool()).unwrap_or(false) => Ok(()),
+        Ok(v) => {
+            let detail = v
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("refus du serveur");
+            Err(format!("/models/{action} {model}: {detail}"))
+        }
+        Err(_) if text.trim().is_empty() => {
+            Err(format!("/models/{action} {model}: réponse vide"))
+        }
+        Err(_) => Err(format!("/models/{action} {model}: {text}")),
+    }
+}
+
+#[tauri::command]
+pub async fn load_model(port: u16, model: String) -> Result<(), String> {
+    model_action(port, "load", &model).await
+}
+
+#[tauri::command]
+pub async fn unload_model(port: u16, model: String) -> Result<(), String> {
+    model_action(port, "unload", &model).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

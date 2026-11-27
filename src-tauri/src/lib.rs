@@ -2,6 +2,7 @@ mod backend;
 mod gpu;
 mod help_parser;
 mod locale;
+mod model_meta;
 mod models;
 pub mod router;
 mod server_cmd;
@@ -238,6 +239,10 @@ pub fn run() {
             models::list_remote_files,
             models::download_model_file,
             models::delete_model_file,
+            model_meta::fetch_model_meta,
+            model_meta::model_meta_map,
+            router::load_model,
+            router::unload_model,
             server_cmd::build_cmdline,
             server_cmd::start_server,
             server_cmd::stop_server,

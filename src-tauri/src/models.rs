@@ -15,8 +15,10 @@ use crate::state::models_root;
 pub struct LocalModel {
     pub file: String,
     pub size_bytes: u64,
-    pub repo: String,
     pub quant: String,
+    /// What the Hugging Face repo says about it, when we know the repo
+    /// (cached at download time, or attached from the info panel).
+    pub meta: Option<crate::model_meta::ModelMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +63,8 @@ pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String
     if !root.exists() {
         return Ok(out);
     }
+    // Read the metadata cache once, not once per file.
+    let cache = crate::model_meta::all(&app);
     // models/bonsai2-gguf/<version>/<files>
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -71,18 +75,13 @@ pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String
                 stack.push(p);
             } else if p.is_file() {
                 let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                let repo = p
-                    .parent()
-                    .and_then(|par| par.file_name())
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let path = p.to_string_lossy().to_string();
                 out.push(LocalModel {
-                    file: p.to_string_lossy().to_string(),
+                    meta: cache.get(&path).cloned(),
+                    file: path,
                     size_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
-                    repo: name.clone(),
                     quant: quant_of(&name, lang_of(&app)),
                 });
-                let _ = repo;
             }
         }
     }
@@ -193,7 +192,7 @@ pub async fn download_model_file(
         .build()
         .map_err(|e| e.to_string())?
         .get(&url);
-    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+    if let Some(t) = token.as_ref().filter(|t| !t.trim().is_empty()) {
         req = req.bearer_auth(t);
     }
     if resume_from > 0 {
@@ -267,7 +266,15 @@ pub async fn download_model_file(
             stage: "done".to_string(),
         },
     );
-    Ok(dest.to_string_lossy().to_string())
+    let path = dest.to_string_lossy().to_string();
+    // We know the repo, so learn what it says about the file now (context,
+    // architecture, accepted reasoning efforts) instead of leaving the info
+    // panel empty until someone attaches it by hand. Best effort: a failed
+    // lookup must not fail a finished download.
+    if let Ok(meta) = crate::model_meta::fetch_meta(&repo, token).await {
+        crate::model_meta::put(&app, &path, &meta);
+    }
+    Ok(path)
 }
 
 #[tauri::command]
@@ -277,7 +284,9 @@ pub async fn delete_model_file(app: AppHandle, path: String) -> Result<(), Strin
     if !p.starts_with(&root) {
         return Err(msg(lang_of(&app), Msg::ModelsPathOutside));
     }
-    std::fs::remove_file(&p).map_err(|e| e.to_string())
+    std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+    crate::model_meta::forget(&app, &path);
+    Ok(())
 }
 
 #[cfg(test)]
