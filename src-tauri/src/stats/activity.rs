@@ -7,6 +7,21 @@ use super::poll::{poll_model, ModelOut};
 use super::prom::read_ctrs;
 use super::types::{Activity, ModelActivity, StatsState, SINGLE_MODEL_KEY};
 
+/// Which model's numbers the page shows: the one decoding right now, else
+/// the one that last served a request. `None` when neither — a fresh
+/// router has served nothing yet.
+pub(crate) fn choose_index(
+    outs: &[(String, String, ModelOut)],
+    last_served: Option<&String>,
+) -> Option<usize> {
+    outs.iter()
+        .position(|(_, _, o)| o.active_slots.iter().any(|s| s.phase == "decode"))
+        .or_else(|| {
+            outs.iter()
+                .position(|(k, _, _)| last_served == Some(k))
+        })
+}
+
 /// One activity poll. Router mode is handled transparently: the router's
 /// `/props` (no `model` param) tells us it is a router, then every
 /// registered model is polled on its own `/metrics?model=` + `/slots?model=`
@@ -101,20 +116,12 @@ pub async fn poll_activity(
     avg_map.retain(|k, _| targets.iter().any(|(t, _)| t == k));
 
     // "Auto" selection: a model decoding right now, else the one that most
-    // recently produced a finished request, else the first.
+    // recently produced a finished request. **No selection is legitimate**
+    // — a router that has not served a request since start-up has nothing
+    // decoding and no history yet — and it must not cost us the model list:
+    // the statuses come from `/models`, not from the traffic.
     let last_served = hist.last().and_then(|s| s.model.clone());
-    let idx = outs
-        .iter()
-        .position(|(_, _, o)| o.active_slots.iter().any(|s| s.phase == "decode"))
-        .or_else(|| {
-            outs.iter()
-                .position(|(k, _, _)| last_served.as_ref() == Some(k))
-        });
-    let Some(idx) = idx.filter(|_| !outs.is_empty()) else {
-        // Nothing registered yet (or the server stopped answering).
-        return Ok(Activity::empty(router));
-    };
-    let (chosen_key, _, chosen) = &outs[idx];
+    let idx = choose_index(&outs, last_served.as_ref());
 
     let models: Vec<ModelActivity> = outs
         .iter()
@@ -128,6 +135,14 @@ pub async fn poll_activity(
             ctx_max: o.ctx_max,
         })
         .collect();
+
+    let Some((chosen_key, _, chosen)) = idx.and_then(|i| outs.get(i)) else {
+        // Nothing registered (or the server stopped answering): report the
+        // statuses we do have, with no model selected for the flat fields.
+        let mut a = Activity::empty(router);
+        a.models = models;
+        return Ok(a);
+    };
 
     let history = hist.clone();
     Ok(Activity {

@@ -4,12 +4,77 @@
 //! per file would scatter fixtures that belong together.
 
 use super::*;
+use super::activity::choose_index;
+use super::poll::ModelOut;
+use super::types::SlotLive;
 use super::endpoint::{hist_row_mut, parse_models_list, urlencode};
 use super::log::{lookup_log_timings, parse_model_ports, parse_ms_n};
 use super::prom::parse_metric;
 use super::rate::{hold_or_stale, prefill_over, window_rate, STALE_SECS};
 use super::sample::{cache_pair, close_sample, push_history, session_cache, with_counters};
 use super::types::{Ctr, Pending, PrevSlot, TimingSample};
+
+/// One polled model with the given decoding state.
+fn out(alias: &str, decoding: bool) -> (String, String, ModelOut) {
+    let mut o = ModelOut {
+        prefill_tps: None,
+        decode_tps: None,
+        avg_prefill_tps: None,
+        avg_decode_tps: None,
+        avg_prefill_polls: 0,
+        avg_decode_polls: 0,
+        cache_live: None,
+        cache_session: None,
+        cache_session_cached: 0,
+        cache_session_total: 0,
+        spec_accept: None,
+        spec_accepted: 0,
+        spec_drafted: 0,
+        ttft_last: None,
+        ttft_avg: None,
+        ttft_n: 0,
+        active_slots: vec![],
+        ctx_used: 0,
+        ctx_max: None,
+        requests_processing: None,
+        requests_deferred: None,
+    };
+    if decoding {
+        o.active_slots.push(SlotLive {
+            id: 0,
+            phase: "decode".to_string(),
+            prompt_done: 0,
+            prompt_total: 0,
+            decoded: 0,
+            live_tps: None,
+        });
+    }
+    (alias.to_string(), "unloaded".to_string(), o)
+}
+
+/// Regression: a router that has not served a request since start-up has
+/// nothing decoding and no history, so there is no "selected" model. That
+/// must not throw the model list away — it is what the topbar chips and
+/// the load/unload buttons read (`/models` reports the statuses, not the
+/// traffic).
+#[test]
+fn no_selection_still_leaves_the_model_list_intact() {
+    let outs = vec![out("a", false), out("b", false)];
+    assert_eq!(choose_index(&outs, None), None, "nothing to select");
+    // The caller keeps `models` and only skips the flat fields.
+    let models: Vec<String> = outs.iter().map(|(k, st, _)| format!("{k}:{st}")).collect();
+    assert_eq!(models, ["a:unloaded", "b:unloaded"]);
+
+    // Decoding wins over the last served.
+    let outs = vec![out("a", false), out("b", true)];
+    assert_eq!(choose_index(&outs, Some(&"a".to_string())), Some(1));
+    // No decoding: the last served one.
+    let outs = vec![out("a", false), out("b", false)];
+    assert_eq!(choose_index(&outs, Some(&"b".to_string())), Some(1));
+    // A history naming a model that is gone selects nothing.
+    assert_eq!(choose_index(&outs, Some(&"zz".to_string())), None);
+    assert_eq!(choose_index(&[], None), None);
+}
 
 
 fn sample(prompt_n: u64, prompt_ms: f64, predicted_n: u64, predicted_ms: f64) -> TimingSample {
