@@ -59,7 +59,7 @@ npm run tauri build
 ## App data
 
 `%APPDATA%/com.bonsai.manager/` (bundle identifier): `bin/<tag>/<flavor>/`
-(+ `bin/default.txt` for the default backend), `models/bonsai2-gguf/`,
+(+ `bin/default.txt` for the default backend), `models/`,
 `logs/llama-server.log`, UI presets in `localStorage`.
 
 ## Tests

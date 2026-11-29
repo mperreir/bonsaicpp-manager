@@ -52,7 +52,7 @@ A ghost tray icon after kill is normal (Explorer cache, disappears on hover).
   and tray hiding — NEVER poll from a page),
   `pages/` (Backend, Models, Server Simple/Expert, Stats, Logs).
 - Data: `%APPDATA%\com.bonsai.manager\` (**bundle identifier**, not product name):
-  `bin/`, `models/bonsai2-gguf/`, `logs/llama-server.log`.
+  `bin/`, `models/`, `logs/llama-server.log`.
 
 ## Stats (rewritten 2026-10-10, 6-point user spec)
 

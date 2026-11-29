@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, fmtBytes, numLocale, DEFAULT_REPO, type LocalModel, type ModelMeta, type RemoteFile } from "../lib/api";
 
-export default function ModelsPage({ selected, hasRouter, loadedByPath, running, port, onSelect, onStart, onStop }: {
+export default function ModelsPage({ selected, hasRouter, loadedByPath, running, port, onSelect, onStart, onStop, onRefreshRouter }: {
   selected: string;
   hasRouter: boolean;
   /// Runtime state of the router, keyed by local path (joined from the
@@ -15,6 +15,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
   onSelect: (path: string) => void;
   onStart: (path: string) => Promise<void>;
   onStop: () => void;
+  onRefreshRouter: () => Promise<void>;
 }) {
   const [local, setLocal] = useState<LocalModel[]>([]);
   const [repo, setRepo] = useState(DEFAULT_REPO);
@@ -94,6 +95,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
     try {
       await api.deleteModel(path);
       await refreshLocal();
+      await onRefreshRouter();
     } catch (e) {
       setError(String(e));
     }

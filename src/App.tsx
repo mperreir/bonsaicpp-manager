@@ -141,6 +141,15 @@ export default function App() {
       /* ignore */
     }
   };
+  const refreshRouter = async () => {
+    try {
+      const cfg = await api.routerConfig();
+      setRouterState({ ...EMPTY_ROUTER, ...cfg });
+      localStorage.setItem(ROUTER_KEY, JSON.stringify(cfg));
+    } catch {
+      /* ignore */
+    }
+  };
 
   const stats = useStats(status);
   const [autostart, setAutostartState] = useState<boolean | null>(null);
@@ -344,6 +353,7 @@ export default function App() {
               onSelect={(p) => { setPreset({ ...preset, model_path: p }); setTab("serveur"); }}
               onStart={loadLocally}
               onStop={() => { api.stopServer().then(setStatus).catch(() => {}); }}
+              onRefreshRouter={refreshRouter}
             />
           )}
           {tab === "routeur" && (

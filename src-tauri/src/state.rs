@@ -31,5 +31,5 @@ pub fn backend_root(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 pub fn models_root(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app_data_dir(app)?.join("models").join("bonsai2-gguf"))
+    Ok(app_data_dir(app)?.join("models"))
 }

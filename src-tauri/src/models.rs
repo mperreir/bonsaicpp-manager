@@ -6,7 +6,7 @@
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::locale::{lang_of, msg, Lang, Msg};
 use crate::state::models_root;
@@ -93,8 +93,7 @@ pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String
     }
     // Read the metadata cache once, not once per file.
     let cache = crate::model_meta::all(&app);
-    // models/bonsai2-gguf/<version>/<files>
-    let mut stack = vec![root.clone()];
+    let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
         for e in entries.flatten() {
@@ -318,6 +317,44 @@ pub async fn delete_model_file(app: AppHandle, path: String) -> Result<(), Strin
     }
     std::fs::remove_file(&p).map_err(|e| e.to_string())?;
     crate::model_meta::forget(&app, &path);
+
+    // Remove empty parent directories up to the models root, so deleting the
+    // last file of a repo does not leave an empty folder behind.
+    let mut dir = p.parent();
+    while let Some(d) = dir {
+        if d == root {
+            break;
+        }
+        let empty = std::fs::read_dir(d)
+            .map(|mut it| it.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            break;
+        }
+        let _ = std::fs::remove_dir(d);
+        dir = d.parent();
+    }
+
+    // A deleted GGUF must disappear from the router registry too, otherwise
+    // the preset still exposes a file that no longer exists.
+    let mut cfg = crate::router::load(&app);
+    let before = cfg.models.len();
+    cfg.models.retain(|m| m.model_path != path);
+    if cfg.models.len() != before {
+        crate::router::save(&app, &cfg)?;
+        crate::router::write_preset(&app, &cfg)?;
+        // Best effort: apply the updated preset to a running router so it
+        // drops the now-missing model without a restart.
+        let port = app
+            .state::<crate::state::ServerState>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.port));
+        if let Some(port) = port {
+            let _ = crate::router::reload_router_models(port).await;
+        }
+    }
     Ok(())
 }
 
