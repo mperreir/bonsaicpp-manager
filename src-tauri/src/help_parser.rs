@@ -385,7 +385,7 @@ pub async fn fetch_schema(app: &tauri::AppHandle) -> Result<HelpSchema, String> 
     use crate::locale::{lang_of, msg, Msg};
     use crate::state::backend_root;
     let root = backend_root(app)?;
-    let (_, _, exe) = find_installed(&root).ok_or(msg(lang_of(app), Msg::BackendNotInstalled))?;
+    let (_, _, _, exe) = find_installed(&root).ok_or(msg(lang_of(app), Msg::BackendNotInstalled))?;
 
     if let Ok(g) = cache().lock() {
         if let Some((path, schema)) = g.as_ref() {
@@ -502,11 +502,10 @@ mod tests {
 
     #[test]
     fn spec_type_is_enum_not_bool() {
-        // Exact lines from the real binary (`llama-server --help`): the value
-        // list is so long the printer wraps it onto a column-0 continuation
-        // line starting with `,` (built with join to keep column-0 exact).
+        // Official ggml-org --help wraps the long enum across a column-0
+        // continuation line starting with `,`.
         let lines = vec![
-            "--spec-type none,draft-simple,draft-eagle3,draft-mtp,draft-dflash,draft-dspark,ngram-simple,ngram-map-k,ngram-map-k4v",
+            "--spec-type none,draft-simple,draft-eagle3,draft-mtp,draft-dflash,draft-dflash2,draft-dspark,draft-lilicorr,ngram-simple,ngram-map-k,ngram-map-k4v",
             ",ngram-mod,ngram-cache",
             "                                          comma-separated list of types of speculative decoding to use (default:",
             "                                          none)",
@@ -524,7 +523,9 @@ mod tests {
                 "draft-eagle3".into(),
                 "draft-mtp".into(),
                 "draft-dflash".into(),
+                "draft-dflash2".into(),
                 "draft-dspark".into(),
+                "draft-lilicorr".into(),
                 "ngram-simple".into(),
                 "ngram-map-k".into(),
                 "ngram-map-k4v".into(),
@@ -534,6 +535,25 @@ mod tests {
         );
         assert!(o.description.contains("comma-separated"), "desc: {}", o.description);
         assert_eq!(o.default.as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn parses_prism_and_official_help_without_assuming_keywords() {
+        let prism = "----- common params -----\n--spec-type none,draft-simple,draft-dflash\n                                          speculative (default: none)\n";
+        let official = "----- common params -----\n--spec-type none,draft-simple,draft-dflash2,draft-lilicorr\n                                          speculative (default: none)\n--jinja  enable jinja (default: disabled)\n";
+        let p = parse_help(prism);
+        let o = parse_help(official);
+        let p_spec = p.options.iter().find(|x| x.flag == "--spec-type").unwrap();
+        let o_spec = o.options.iter().find(|x| x.flag == "--spec-type").unwrap();
+        match (&p_spec.kind, &o_spec.kind) {
+            (OptionKind::Enum(a), OptionKind::Enum(b)) => {
+                assert!(a.contains(&"draft-dflash".to_string()));
+                assert!(b.contains(&"draft-dflash2".to_string()));
+                assert!(b.contains(&"draft-lilicorr".to_string()));
+            }
+            _ => panic!("expected enum kinds"),
+        }
+        assert!(o.options.iter().any(|x| x.flag == "--jinja"));
     }
 
     #[test]

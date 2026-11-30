@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, EMPTY_ROUTER, numLocale, type HelpSchema, type ModelMeta, type RouterConfig, type SimplePreset } from "../lib/api";
+import { api, EMPTY_ROUTER, numLocale, type HelpOption, type HelpSchema, type ModelMeta, type RouterConfig, type SimplePreset } from "../lib/api";
+import { boolOn, isNegKey, kindOf, negAlias, optionOfKey } from "../lib/paramHelp";
 import DefinedParams, { AddParamButton } from "./DefinedParams";
 import ParamModal from "./ParamModal";
 import ReasoningControl from "./ReasoningControl";
@@ -64,6 +65,52 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
     }
   };
 
+  /// The catalogue entry a stored extra names, if the `--help` knows it.
+  const optionFor = (key: string): HelpOption | null =>
+    optionOfKey(schema?.options ?? [], key);
+
+  /// Is this spelling written, dashes or not?
+  const stored = (k: string | null): boolean =>
+    !!k && (k in extraArgs || k.replace(/^-+/, "") in extraArgs);
+
+  /// A stored extra, in the editor's vocabulary. A switch is not a value:
+  /// `--jinja` (bare) is on, `--no-jinja` is off, and neither means "leave
+  /// the `--help` default alone". Anything else keeps its string.
+  const getExtra = (flag: string): string | undefined => {
+    const opt = optionFor(flag);
+    if (opt && kindOf(opt) === "bool") {
+      if (stored(negAlias(opt))) return "false";
+      return stored(opt.flag) ? "true" : undefined;
+    }
+    return extraArgs[flag] ?? extraArgs[flag.replace(/^-+/, "")];
+  };
+
+  /// Write a switch the way llama-server reads it: **the flag itself** when
+  /// it is on, its negative long form (`--no-jinja`) when it is off, nothing
+  /// at all when it is unset. A bool option consumes no value, so `--jinja
+  /// true` makes the parser read `true` as an argument of its own (`error:
+  /// invalid argument: true`) — which is the bug this replaces.
+  ///
+  /// Every spelling the option has (`--jinja`, its aliases, the ini forms)
+  /// is dropped before the new one is written: a leftover `--no-mmproj-auto`
+  /// beside a fresh `--mmproj-auto` would be two answers to one question,
+  /// and the backend picks whichever the HashMap yields last.
+  const setExtraBool = (opt: HelpOption, value: string | undefined) => {
+    const next = { ...extraArgs };
+    for (const a of [opt.flag, ...opt.aliases]) {
+      delete next[a];
+      delete next[a.replace(/^-+/, "")];
+    }
+    if (value === "true") next[opt.flag] = "";
+    // `""` is a bare argument, which the backend already emits; a switch
+    // that is off only exists through its negative form.
+    else if (value === "false") {
+      const neg = negAlias(opt);
+      if (neg) next[neg] = "";
+    }
+    setExtraArgs(next);
+  };
+
   /// Extra args, keyed by **flag, dashes included** — the backend pushes
   /// these keys verbatim onto the command line, so `--ctx-size` is the key
   /// and `ctx-size` would be a broken argument. (The Router tab keys its
@@ -74,6 +121,11 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
   /// the two forms disagreed cannot survive as an orphan that never leaves
   /// the list and emits a flag-less argument.
   const setExtra = (flag: string, value: string | undefined) => {
+    const opt = optionFor(flag);
+    if (opt && kindOf(opt) === "bool") {
+      setExtraBool(opt, value);
+      return;
+    }
     const ini = flag.replace(/^-+/, "");
     const next = { ...extraArgs };
     if (value === undefined) {
@@ -82,6 +134,40 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
     } else next[flag] = value;
     setExtraArgs(next);
   };
+
+  /// Presets written before this fix stored a switch as a value
+  /// (`--jinja: "true"`), which llama-server rejects. Rewrite them into the
+  /// switch spelling as soon as the schema can tell switches from values.
+  ///
+  /// One switch is **one entry**: the two spellings are folded into the
+  /// state (the negative wins, so a stale pair cannot emit `--jinja
+  /// --no-jinja` in a HashMap's arbitrary order). Safe to re-run: a healed
+  /// map compares equal and is not written again.
+  useEffect(() => {
+    const opts = schema?.options ?? [];
+    if (opts.length === 0) return;
+    const next: Record<string, string> = {};
+    const switches = new Map<HelpOption, boolean>();
+    for (const [key, raw] of Object.entries(extraArgs)) {
+      const opt = optionOfKey(opts, key);
+      if (!opt || kindOf(opt) !== "bool") {
+        next[key] = raw;
+        continue;
+      }
+      const on = isNegKey(opt, key) ? false : boolOn(raw);
+      const prev = switches.get(opt);
+      switches.set(opt, prev === undefined ? on : prev && on);
+    }
+    for (const [opt, on] of switches) {
+      const wanted = on ? opt.flag : negAlias(opt);
+      // Off, and this binary declares no negative form: nothing to pass.
+      if (wanted) next[wanted] = "";
+    }
+    const same =
+      Object.keys(next).length === Object.keys(extraArgs).length &&
+      Object.entries(next).every(([k, v]) => extraArgs[k] === v);
+    if (!same) setExtraArgs(next);
+  }, [schema, extraArgs, setExtraArgs]);
 
   const refreshCmd = async () => {
     try {
@@ -205,6 +291,7 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
           entries={definedEntries}
           options={schema?.options ?? []}
           onSet={setExtra}
+          canTurnOff={(o) => !!negAlias(o)}
         />
       </section>
 
@@ -215,8 +302,9 @@ export default function ServerPage({ preset, setPreset, extraArgs, setExtraArgs,
             schema={schema}
             parsing={busy === "help"}
             onReparse={loadSchema}
-            getValue={(flag) => extraArgs[flag] ?? extraArgs[flag.replace(/^-+/, "")]}
+            getValue={getExtra}
             onSet={setExtra}
+            canTurnOff={(o) => !!negAlias(o)}
           />
         ) : (
           <p className="muted small">{t("server.noSchema")}</p>

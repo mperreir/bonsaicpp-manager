@@ -21,10 +21,18 @@ export default function ParamModal({ open, title, onClose, children, footer }: P
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
 
+  // Focus ONLY when the modal opens. Sharing this effect with the key
+  // listener (and its `onClose` dep) stole the focus on every parent render:
+  // both callers pass an inline lambda, so any re-render — the App-level
+  // `useStats` poll included — re-ran the effect and refocused the first
+  // control (the search field) while the user was typing a value.
   useEffect(() => {
     if (!open) return;
-    const el = ref.current?.querySelector<HTMLElement>("input, select");
-    el?.focus();
+    ref.current?.querySelector<HTMLElement>("input, select")?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const target = e.target as HTMLElement | null;

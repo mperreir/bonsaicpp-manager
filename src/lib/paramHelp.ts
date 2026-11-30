@@ -28,6 +28,75 @@ export function enumValues(o: HelpOption): string[] {
   return [];
 }
 
+/// llama.cpp's own vocabulary: `common_arg_utils::is_truthy` / `is_falsey`
+/// (`common/arg.cpp`). A word outside it says nothing about the state.
+const TRUTHY = ["true", "on", "enabled", "1"];
+const FALSEY = ["false", "off", "disabled", "0"];
+
+/// The state `--help` states for a boolean switch, or `null` when it states
+/// none.
+///
+/// The **first state word** decides, because the default is a sentence:
+/// `enabled if number of slots is auto` and `prefill enabled` are on,
+/// `disabled` and `false` are off. `auto`, `-1`, `unused` or no default at
+/// all answer nothing — and a guess would be worse than the three-state
+/// control the editor shows then: `--escape` is on in the code and silent in
+/// its `--help`, while `--perf` (off) *does* state `false`.
+export function boolDefault(o: HelpOption | null | undefined): boolean | null {
+  const d = o?.default;
+  if (!d) return null;
+  // Digits stay whole (`-1` is not `1`, `1.00` is not `1`).
+  for (const w of d.toLowerCase().match(/[a-z]+|[-+]?\d+(?:\.\d+)?/g) ?? []) {
+    if (TRUTHY.includes(w)) return true;
+    if (FALSEY.includes(w)) return false;
+  }
+  return null;
+}
+
+/// The long negative spelling `--help` declares (`--no-jinja`), which is the
+/// one llama.cpp maps to the argument's `args_neg`. Short forms (`-nr`,
+/// `-nkvo`) are deliberately ignored: we always write the long one.
+///
+/// A *canonical* `--no-…` flag (`--no-host`) has no negative alias: there the
+/// negative word is the action itself, not a way to turn it off.
+export function negAlias(o: HelpOption | null | undefined): string | null {
+  return (o?.aliases ?? []).find((a) => a.startsWith("--no-")) ?? null;
+}
+
+/// A stored switch read as a state. A flag is either present or written in
+/// its negative form as the key: a bare argument stores `""`, and any word
+/// outside the falsey list means "on" — a value we cannot read is still a
+/// flag someone asked for.
+export function boolOn(raw: string | undefined): boolean {
+  return !FALSEY.includes((raw ?? "").trim().toLowerCase());
+}
+
+/// Drop the leading dashes, so a command-line flag and its ini key compare
+/// equal (`--ctx-size` ⇄ `ctx-size`).
+export function bareKey(key: string): string {
+  return key.replace(/^-+/, "");
+}
+
+/// Is a stored key one of the option's **negative** forms? (`--no-jinja`,
+/// `no-jinja`.)
+export function isNegKey(o: HelpOption | null | undefined, key: string): boolean {
+  if (!o) return false;
+  const k = bareKey(key);
+  return o.aliases.some((a) => a.startsWith("--no-") && bareKey(a) === k);
+}
+
+/// The catalogue entry a stored key names: the canonical flag, its ini
+/// spelling, or any alias — `--no-jinja` is `--jinja` switched off, not an
+/// unknown parameter. `null` = this `--help` does not know the key.
+export function optionOfKey(options: HelpOption[], key: string): HelpOption | null {
+  const k = bareKey(key);
+  return (
+    options.find(
+      (o) => bareKey(o.flag) === k || o.aliases.some((a) => bareKey(a) === k),
+    ) ?? null
+  );
+}
+
 /**
  * A placeholder earns its place only when it names the *shape* of the value
  * (`N`, `TYPE`, `START END`, `<user>/<model>[:quant]`). It is dropped when

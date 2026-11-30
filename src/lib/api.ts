@@ -6,6 +6,19 @@ export function numLocale(): string {
   return i18n.language?.startsWith("en") ? "en-US" : "fr-FR";
 }
 
+export interface BackendSource {
+  owner: string;
+  repo: string;
+}
+
+/// One entry of `llama-server --list-devices` (empty list = CPU only).
+export interface GpuDevice {
+  name: string;
+  description: string;
+  total_mib: number;
+  free_mib: number;
+}
+
 export interface BackendStatus {
   installed: boolean;
   tag: string | null;
@@ -13,14 +26,18 @@ export interface BackendStatus {
   server_exe: string | null;
   size_bytes: number | null;
   suggested_flavor: string;
+  devices: GpuDevice[];
+  source: BackendSource;
 }
 
 export interface InstalledBackend {
+  source: BackendSource;
   tag: string;
   flavor: string;
   server_exe: string;
   size_bytes: number;
   is_default: boolean;
+  devices: GpuDevice[];
 }
 
 export interface AssetInfo {
@@ -28,6 +45,9 @@ export interface AssetInfo {
   size: number;
   download_url: string;
   flavor: string;
+  /// Distinguishes several assets of one flavor (`gfx120X`, `12.4`); null when
+  /// the flavor has a single asset.
+  variant: string | null;
 }
 
 export interface ReleaseInfo {
@@ -274,14 +294,16 @@ export const DEFAULT_REPO = "prism-ml/Ternary-Bonsai-2-27B-gguf";
 export const api = {
   detectGpu: () => invoke<string>("detect_gpu"),
   backendStatus: () => invoke<BackendStatus>("backend_status"),
-  listReleases: (limit = 5) => invoke<ReleaseInfo[]>("list_backend_releases", { limit }),
-  installBackend: (tag: string, flavor: string, downloadUrl: string) =>
-    invoke<BackendStatus>("install_backend", { tag, flavor, downloadUrl }),
+  backendSource: () => invoke<BackendSource>("backend_source"),
+  setBackendSource: (source: string) => invoke<BackendSource>("set_backend_source", { source }),
+  listReleases: (source: string, limit = 5) => invoke<ReleaseInfo[]>("list_backend_releases", { source, limit }),
+  installBackend: (source: BackendSource, tag: string, flavor: string, variant: string | null, downloadUrl: string) =>
+    invoke<BackendStatus>("install_backend", { source, tag, flavor, variant, downloadUrl }),
   listInstalledBackends: () => invoke<InstalledBackend[]>("list_installed_backends"),
-  setDefaultBackend: (tag: string, flavor: string) =>
-    invoke<InstalledBackend[]>("set_default_backend", { tag, flavor }),
-  deleteBackend: (tag: string, flavor: string) =>
-    invoke<InstalledBackend[]>("delete_backend", { tag, flavor }),
+  setDefaultBackend: (source: BackendSource, tag: string, flavor: string) =>
+    invoke<InstalledBackend[]>("set_default_backend", { source, tag, flavor }),
+  deleteBackend: (source: BackendSource, tag: string, flavor: string) =>
+    invoke<InstalledBackend[]>("delete_backend", { source, tag, flavor }),
   parseHelp: () => invoke<HelpSchema>("parse_server_help"),
   listLocalModels: () => invoke<LocalModel[]>("list_local_models"),
   modelMetaMap: () => invoke<Record<string, ModelMeta>>("model_meta_map"),

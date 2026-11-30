@@ -1,15 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { HelpOption } from "../lib/api";
-import { aliasHint, paramName } from "../lib/paramHelp";
+import { aliasHint, bareKey, isNegKey, kindOf, optionOfKey, paramName } from "../lib/paramHelp";
 import ParamValueEditor from "./ParamValueEditor";
-
-/// The two lists key their entries differently: the Server tab stores
-/// command-line **flags** (`--ctx-size`, dashes included, because the
-/// backend pushes them verbatim), the Router tab stores **ini keys**
-/// (`ctx-size`, the preset's own format). Accept both.
-function findOption(options: HelpOption[], key: string): HelpOption | null {
-  return options.find((o) => o.flag === key || o.flag.replace(/^-+/, "") === key) ?? null;
-}
 
 interface Props {
   /// `[ini key, value]` — the parameters explicitly set, in the order they
@@ -18,13 +10,22 @@ interface Props {
   entries: [string, string][];
   options: HelpOption[];
   onSet: (key: string, value: string | undefined) => void;
+  /// Forwarded to the editors: can this surface write a switch off?
+  canTurnOff?: (o: HelpOption) => boolean;
 }
 
 /// The parameters that are actually set, with what `--help` says about
 /// each and a button to remove it. Shared by the Server tab and the Router
 /// tab so both look and behave the same; the full catalogue lives in the
 /// modal, not here.
-export default function DefinedParams({ entries, options, onSet }: Props) {
+///
+/// The two lists key their entries differently: the Server tab stores
+/// command-line **flags** (`--ctx-size`, dashes included, because the
+/// backend pushes them verbatim), the Router tab stores **ini keys**
+/// (`ctx-size`, the preset's own format) — `optionOfKey` accepts both, and
+/// any alias, because a switch that is off is stored under its *negative*
+/// spelling (`--no-jinja`).
+export default function DefinedParams({ entries, options, onSet, canTurnOff }: Props) {
   const { t } = useTranslation();
 
   if (entries.length === 0) {
@@ -43,15 +44,24 @@ export default function DefinedParams({ entries, options, onSet }: Props) {
       </thead>
       <tbody>
         {entries.map(([key, value]) => {
-          const opt = findOption(options, key);
+          const opt = optionOfKey(options, key);
+          // A switch that is off lives in the *key* (`--no-jinja`, always
+          // bare), so the box must not read the empty value as "on".
+          const negated = kindOf(opt) === "bool" && isNegKey(opt, key);
+          const canonical = !opt || bareKey(key) === bareKey(opt.flag);
           return (
             <tr key={key}>
               <td className="mono">
-                {paramName(opt) || key}
+                {canonical ? paramName(opt) || key : key}
                 {aliasHint(opt)}
               </td>
               <td>
-                <ParamValueEditor option={opt} value={value} onChange={(v) => onSet(key, v)} />
+                <ParamValueEditor
+                  option={opt}
+                  value={negated ? "false" : value}
+                  onChange={(v) => onSet(key, v)}
+                  canTurnOff={opt ? canTurnOff?.(opt) : undefined}
+                />
               </td>
               <td className="muted small">
                 {opt?.description || (opt === null && t("router.unknownParam", { key }))}

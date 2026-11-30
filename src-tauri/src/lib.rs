@@ -225,6 +225,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend::detect_gpu,
             backend::backend_status,
+            backend::backend_source,
+            backend::set_backend_source,
             backend::list_backend_releases,
             backend::install_backend,
             backend::list_installed_backends,

@@ -84,6 +84,7 @@ pub enum Msg {
     BackendTagNotInstalled { tag: String, flavor: String },
     BackendNotFound { tag: String, flavor: String },
     BackendPathOutside,
+    BackendSourceInvalid(String),
     ServerRunningStopFirst,
     ZipEntryOutside,
     ZipEntryUnsafe,
@@ -151,6 +152,13 @@ pub fn msg(lang: Lang, m: Msg) -> String {
                 "path outside the backend folder".to_string()
             } else {
                 "chemin hors zone backend".to_string()
+            }
+        }
+        Msg::BackendSourceInvalid(e) => {
+            if en {
+                format!("invalid backend source: {e}")
+            } else {
+                format!("source backend invalide : {e}")
             }
         }
         Msg::ServerRunningStopFirst => {
@@ -363,6 +371,7 @@ mod tests {
             Msg::BackendTagNotInstalled { tag: "t".into(), flavor: "f".into() },
             Msg::BackendNotFound { tag: "t".into(), flavor: "f".into() },
             Msg::BackendPathOutside,
+            Msg::BackendSourceInvalid("x".into()),
             Msg::ServerRunningStopFirst,
             Msg::ZipEntryOutside,
             Msg::ZipEntryUnsafe,

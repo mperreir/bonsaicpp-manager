@@ -9,6 +9,9 @@ interface Props {
   /// `undefined` = the parameter is not set.
   getValue: (flag: string) => string | undefined;
   onSet: (flag: string, value: string | undefined) => void;
+  /// Can this surface write a switch off? Forwarded to the value editor;
+  /// the command line needs a negative long form to do it.
+  canTurnOff?: (o: HelpOption) => boolean;
   /// `--help` re-read, for when the installed backend changed.
   onReparse?: () => void;
   parsing?: boolean;
@@ -20,7 +23,7 @@ interface Props {
 /// this panel is finding a flag whose name you do not know, and a search
 /// confined to the section you happen to have open cannot do that. Sections
 /// are extra filters on top, all on by default.
-export default function SchemaBrowser({ options, getValue, onSet, onReparse, parsing, schema }: Props) {
+export default function SchemaBrowser({ options, getValue, onSet, canTurnOff, onReparse, parsing, schema }: Props) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [sections, setSections] = useState<string[] | null>(null);
@@ -104,7 +107,12 @@ export default function SchemaBrowser({ options, getValue, onSet, onReparse, par
                     {isSet && <span className="badge ok">{t("router.alreadySet")}</span>}
                   </td>
                   <td>
-                    <ParamValueEditor option={o} value={value} onChange={(v) => onSet(o.flag, v)} />
+                    <ParamValueEditor
+                      option={o}
+                      value={value}
+                      onChange={(v) => onSet(o.flag, v)}
+                      canTurnOff={canTurnOff?.(o)}
+                    />
                   </td>
                   <td className="muted small">{o.description}</td>
                 </tr>

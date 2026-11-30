@@ -168,12 +168,22 @@ tr.inforow td { background: var(--bg); padding: 10px 8px; }
 .chip.m-loading { color: var(--warn); }
 .chip.m-sleeping { color: var(--muted); opacity: .8; }
 .chip.m-unloaded { color: var(--muted); }
+/* Backend source shortcuts: one button selects, a joined × forgets it. */
+.src-chip { display: inline-flex; align-items: stretch; }
+.src-chip > button { padding: 5px 10px; font-size: 12px; }
+.src-chip > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.src-chip > .src-x {
+  padding: 5px 7px; border-left: 0;
+  border-top-left-radius: 0; border-bottom-left-radius: 0; color: var(--muted);
+}
+.src-chip > .src-x:hover { color: var(--err); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30ch; }
 input.alias { width: 140px; }
 .router-model { border-top: 1px solid var(--border); padding: 8px 0; }
 .router-model:first-of-type { border-top: 0; }
 .alert { padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; }
 .alert.error { border: 1px solid var(--err); }
+.alert.warn { border: 1px solid var(--warn); }
 .badge {
   display: inline-block; font-size: 10px; padding: 1px 6px; margin-left: 6px;
   border: 1px solid var(--accent); color: var(--accent); border-radius: 8px; vertical-align: middle;

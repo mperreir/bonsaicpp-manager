@@ -2,8 +2,8 @@
 
 Guide for AI agents (and humans) working on this repo.
 Windows app **Tauri 2 + React + TypeScript (Vite) + Rust**: installs and drives
-the `llama-server` backend from the [PrismML-Eng/llama.cpp](https://github.com/PrismML-Eng/llama.cpp)
-fork (Bonsai 2 models). See `README.md` for usage.
+a `llama-server` backend from configurable GitHub repos that publish compatible Windows releases
+(default `ggml-org/llama.cpp`, PrismML-Eng preset available). See `README.md` for usage.
 
 ## Environment (Windows machine, PowerShell 5.1)
 
@@ -33,7 +33,7 @@ A ghost tray icon after kill is normal (Explorer cache, disappears on hover).
 ## Architecture
 
 - `src-tauri/src/`: `lib.rs` (tray + menu + single-instance + autostart + close→hide),
-  `backend.rs` (prebuilt GitHub Releases `bin/<tag>/<flavor>/`, GPU detection:
+  `backend.rs` (configurable GitHub backend source, persisted in `bin/source.json`; prebuilt GitHub Releases installed under `bin/<owner>__<repo>/<tag>/<flavor>/`; GPU detection:
   `nvidia-smi` then WMI names — AMD/Radeon → hip, Arc → vulkan; default persisted
   in `bin/default.txt` and honored by `find_installed`; install stops a running
   server first (shared `stop_server_impl`) and becomes default; delete refused
@@ -244,6 +244,26 @@ OpenAI `model` field (or `?model=` on GET endpoints).
   checkbox (always present or absent) and an empty field — text, number, or
   the enum's first entry — **removes** the parameter. That is also how the
   user cancels an addition.
+- **A boolean is a switch: the box shows the effective state, the key is the
+  argument.** `--help` states the default (`--jinja`, `--repack`,
+  `--kv-offload`, `--slots`… are *on*), so the box is ticked before anything
+  is written, and un-ticking it writes the **negative** form. A bool option
+  consumes no value on the command line: `common/arg.cpp` takes the handler's
+  `is_positive` and moves on, so `--jinja true` makes `true` an argument of
+  its own (`error: invalid argument: true`). Hence the CLI stores the literal
+  argument — `extraArgs["--jinja"] = ""` or `extraArgs["--no-jinja"] = ""` —
+  and the preset stores `jinja = true|false` (`preset.cpp::to_args` swaps in
+  `args_neg`, or drops the flag when there is none). That is why
+  `optionOfKey` matches any alias and `DefinedParams` reads a `--no-…` key as
+  off: same option, different spelling. "Off" for a default-off flag is
+  **absence**, never a value. `boolDefault` reads the first state word of the
+  default in llama's own `is_truthy`/`is_falsey` vocabulary; when `--help`
+  states none (`--escape` is on in the code and silent here) the editor
+  offers the three states instead of guessing. A default-on flag with no
+  negative long form (`--ui`) can only be **locked** on the command line
+  (`canTurnOff`) — the INI can still say `ui = false`. Presets written by the
+  previous build (`--jinja: "true"`) are healed in `ServerPage` when the
+  schema arrives.
 - The Server tab has **no Simple/Expert switch** any more: the essential
   card, then the defined-parameters card. The `--help` schema is loaded on
   mount (it feeds both), "Re-parse --help" and the raw dump moved into the
@@ -300,13 +320,21 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - **NEVER let "no model selected" discard the model list**
   (`stats/activity.rs`). `choose_index` picks which model's *flat* numbers
   the Stats page shows: decoding first, else the last model that served a
-  request. A router that has not served a request since start-up selects
-  **nothing** — and that used to `return Activity::empty(router)`, whose
-  `models` is empty. The statuses come from `GET /models`, not from the
-  traffic, so a fresh router lost them: no topbar chip, and the Models tab
-  had no `loadedByPath` entry, hence **no load/unload button at all**. The
-  early return now keeps `models` and only skips the flat fields. Covered by
+  request, else — **single-model mode only** — the one target there is. A
+  router that has not served a request since start-up selects **nothing** —
+  and that used to `return Activity::empty(router)`, whose `models` is
+  empty. The statuses come from `GET /models`, not from the traffic, so a
+  fresh router lost them: no topbar chip, and the Models tab had no
+  `loadedByPath` entry, hence **no load/unload button at all**. The early
+  return now keeps `models` **and the history** (`Activity::empty` carried
+  neither) and only skips the flat fields. Covered by
   `no_selection_still_leaves_the_model_list_intact`.
+- **Single-model rows carry no alias** (`poll.rs`: `model: None` when the
+  key is empty), so "the last one that served" can never match them. Without
+  the `single_model` fallback above, the Stats page showed numbers while
+  decoding and blanked to `—` (history table included) as soon as the
+  request ended — a regression that only shows up in the non-router line.
+  Covered by `single_model_stays_selected_when_idle`.
 - **Command line preview**: `build_cmdline` takes the router config and
   reuses `router_to_args` + `write_preset`, so the line shown is the one
   that runs (it used to always show `--model`, even in router mode). No
@@ -337,11 +365,62 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - **Backend page**: installed-backends table first (matches Models layout),
   `BackendPage` takes `preset`/`extraArgs`/`status`/`setServer` from `App` so
   switching default restarts a running server on the new binary with the
-  current preset (stop-only if no model configured).
+  current preset (stop-only if no model configured). The table has a **GPU**
+  column, filled by probing every installed binary (`probe_devices` →
+  `llama-server --list-devices`): the devices it really sees, or
+  "aucun GPU" + a warning when a GPU flavor sees none (see § Windows AMD).
+  A release that ships several assets of one flavor
+  (`lemonade-sdk/llamacpp-rocm`: one Windows ROCm zip per GPU arch, all
+  classified `hip`) shows a **Binaire** select: `assign_variants` gives each
+  archive a `variant` (`gfx120X`, CUDA `12.4`) that becomes part of the
+  install directory (`hip-gfx120X`), so the first zip GitHub lists can no
+  longer be installed silently instead of the card's build. A flavor with a
+  single asset keeps `None` and its plain directory. The default entry is a
+  best-effort hint from the card name (`archHint`: RX 9000 → gfx120X, RX
+  7000 → gfx110X…); the list stays editable because Windows exposes no
+  reliable GPU arch without ROCm tooling.
+- **Backend source shortcuts are the user's list** (`BackendPage`):
+  `bonsai.sources` (localStorage) starts from the three defaults, the `×`
+  next to a shortcut removes it, and a repo typed then checked is appended
+  (a checked repo is one the user cares about; retyping it every session is
+  not a feature). Removing the source **in use** falls back to the first one
+  left, or to the built-in default when the list would be empty — never to a
+  source the row no longer shows. The persisted active source stays
+  backend-side (`source.json`); the list is only the shortcuts.
 - **Logs**: one-line health (full JSON kept for diag), `.log` fitted to viewport.
+  The view **follows the tail like a terminal**: armed on first load (the
+  200-line tail opens on its last lines, never the top), it re-pins the
+  `scrollTop` after every refresh while the user is at the bottom, and
+  disarms as soon as they scroll up to read — scrolling back down re-arms
+  it. The poll itself replaces the whole tail every 3 s, so the follow is a
+  `useEffect` on the text, not an incremental append.
 - **Release**: `npm run tauri build` (tsc + vite + **perMachine** NSIS → admin needed)
   to `src-tauri/target/release/bundle/nsis/*.exe`; LTO release profile, long
   compile (~10-30 min). `cargo check` is warning-free — keep it that way.
+
+## Windows AMD: the HIP build is not self-contained, Vulkan is
+
+Measured on `b12867` with an RX 9060 XT (16 GB), and why the Backend tab now
+probes devices instead of trusting the flavor name:
+
+- The official `ggml-org/llama.cpp` Windows ROCm asset (`win-rocm-10.0-x64`)
+  ships only `ggml-hip.dll` plus the ROCm runtime (`amdhip64_7`,
+  `rocm_kpack`, `amd_comgr`) — `release.yml`: *"rocblas/hipblaslt kernels
+  resolve fine via PATH and are not copied"*. But `ggml-hip.dll` **imports
+  `hipblas.dll`** (not delay-loaded), and the Adrenalin driver only installs
+  `amdhip64_7` in `System32`. Without a full ROCm SDK the backend DLL fails
+  `LoadLibrary` with `ERROR_MOD_NOT_FOUND` (126) and is simply absent.
+- **Failure is silent**: `llama-server.exe` still starts, loads the model
+  into RAM and answers — on the CPU. Nothing in VRAM, no error at start-up.
+  `--list-devices` is the only honest signal: `(none)` for that install,
+  the card for the Vulkan build of the same tag.
+- So `suggested_flavor` maps AMD (`hip`) → `vulkan` **only** for
+  `ggml-org/llama.cpp`; forks that bundle rocBLAS (`PrismML-Eng`) keep HIP
+  (their `ggml-hip.dll` loads and lists `ROCm0`).
+- Probing is per installed backend, concurrent (`join_all`), ~0.3 s each;
+  `GpuDevice` carries name/description/total/free MiB. Keep it that way:
+  a probe must never block a UI refresh for long, and an empty list on a
+  `cpu` flavor is normal (rendered as plain "CPU", not a warning).
 
 ## Model metadata (`model_meta.rs`, v0.8)
 
@@ -513,3 +592,11 @@ the `ⓘ` button in the Models tab (`ModelsPage.panel`).
 20. **Commits**: messages in English, with an `openchamber` co-author trailer:
     `Co-authored-by: OpenChamber`. Applies from `a00f998` onward (earlier
     commits predate the rule and are left untouched).
+21. **A modal focuses its first control once, on `open`** (`ParamModal`).
+    Never put the `focus()` in an effect that also depends on `onClose` or
+    another inline callback: both callers pass a lambda, so every parent
+    re-render (the App-level `useStats` poll runs every 0.5–5 s) re-ran the
+    effect and stole focus from the field being edited, sending it back to the
+    parameter search box so a value could not be typed. Focus effect keyed on
+    `[open]`; the Escape listener keeps `[open, onClose]` (re-registering has
+    no visible side effect).

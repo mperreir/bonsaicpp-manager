@@ -334,7 +334,7 @@ pub async fn start_server(
 ) -> Result<ServerStatus, String> {
     kill_running(&state);
     let root = backend_root(&app)?;
-    let (_, _, exe) = find_installed(&root).ok_or(msg(lang_of(&app), Msg::BackendNotInstalled))?;
+    let (_, _, _, exe) = find_installed(&root).ok_or(msg(lang_of(&app), Msg::BackendNotInstalled))?;
 
     // Router mode (default): nothing is loaded at launch, models arrive
     // with the first API call. Falls back to the single-model line only

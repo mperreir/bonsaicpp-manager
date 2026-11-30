@@ -60,20 +60,36 @@ fn out(alias: &str, decoding: bool) -> (String, String, ModelOut) {
 #[test]
 fn no_selection_still_leaves_the_model_list_intact() {
     let outs = vec![out("a", false), out("b", false)];
-    assert_eq!(choose_index(&outs, None), None, "nothing to select");
+    assert_eq!(choose_index(&outs, None, false), None, "nothing to select");
     // The caller keeps `models` and only skips the flat fields.
     let models: Vec<String> = outs.iter().map(|(k, st, _)| format!("{k}:{st}")).collect();
     assert_eq!(models, ["a:unloaded", "b:unloaded"]);
 
     // Decoding wins over the last served.
     let outs = vec![out("a", false), out("b", true)];
-    assert_eq!(choose_index(&outs, Some(&"a".to_string())), Some(1));
+    assert_eq!(choose_index(&outs, Some(&"a".to_string()), false), Some(1));
     // No decoding: the last served one.
     let outs = vec![out("a", false), out("b", false)];
-    assert_eq!(choose_index(&outs, Some(&"b".to_string())), Some(1));
+    assert_eq!(choose_index(&outs, Some(&"b".to_string()), false), Some(1));
     // A history naming a model that is gone selects nothing.
-    assert_eq!(choose_index(&outs, Some(&"zz".to_string())), None);
-    assert_eq!(choose_index(&[], None), None);
+    assert_eq!(choose_index(&outs, Some(&"zz".to_string()), false), None);
+    assert_eq!(choose_index(&[], None, false), None);
+}
+
+/// Regression: single-model rows have `model: None`, so their history can
+/// never name the target and the "last served" fallback never fires. Idle
+/// after a generation used to select nothing, and the page blanked until
+/// the next request.
+#[test]
+fn single_model_stays_selected_when_idle() {
+    let outs = vec![out("", false)];
+    assert_eq!(choose_index(&outs, None, true), Some(0));
+    // Decoding still wins, same target.
+    let outs = vec![out("", true)];
+    assert_eq!(choose_index(&outs, None, true), Some(0));
+    // A router with no traffic is a different story: nothing to select.
+    assert_eq!(choose_index(&vec![out("a", false)], None, false), None);
+    assert_eq!(choose_index(&[], None, true), None);
 }
 
 

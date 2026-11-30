@@ -8,11 +8,13 @@ use super::prom::read_ctrs;
 use super::types::{Activity, ModelActivity, StatsState, SINGLE_MODEL_KEY};
 
 /// Which model's numbers the page shows: the one decoding right now, else
-/// the one that last served a request. `None` when neither — a fresh
-/// router has served nothing yet.
+/// the one that last served a request, else — in single-model mode — the
+/// only target there is. `None` when a router has served nothing since
+/// start-up.
 pub(crate) fn choose_index(
     outs: &[(String, String, ModelOut)],
     last_served: Option<&String>,
+    single_model: bool,
 ) -> Option<usize> {
     outs.iter()
         .position(|(_, _, o)| o.active_slots.iter().any(|s| s.phase == "decode"))
@@ -20,6 +22,11 @@ pub(crate) fn choose_index(
             outs.iter()
                 .position(|(k, _, _)| last_served == Some(k))
         })
+        // Single-model rows carry no alias (their `model` stays `None`), so
+        // the "last served" match above can never fire there: the fallback
+        // is skipped and the idle page goes blank mid-session. There is
+        // exactly one target — show it whether it is decoding or not.
+        .or_else(|| (single_model && !outs.is_empty()).then_some(0))
 }
 
 /// One activity poll. Router mode is handled transparently: the router's
@@ -121,7 +128,7 @@ pub async fn poll_activity(
     // decoding and no history yet — and it must not cost us the model list:
     // the statuses come from `/models`, not from the traffic.
     let last_served = hist.last().and_then(|s| s.model.clone());
-    let idx = choose_index(&outs, last_served.as_ref());
+    let idx = choose_index(&outs, last_served.as_ref(), !router);
 
     let models: Vec<ModelActivity> = outs
         .iter()
@@ -139,8 +146,11 @@ pub async fn poll_activity(
     let Some((chosen_key, _, chosen)) = idx.and_then(|i| outs.get(i)) else {
         // Nothing registered (or the server stopped answering): report the
         // statuses we do have, with no model selected for the flat fields.
+        // The history is still the truth of what ran — an empty selection
+        // must not erase it (the table reads it, in router mode too).
         let mut a = Activity::empty(router);
         a.models = models;
+        a.history = hist.clone();
         return Ok(a);
     };
 

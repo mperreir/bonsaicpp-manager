@@ -1,14 +1,22 @@
 # Bonsai.cpp Manager
 
-Windows app (Tauri 2 + React + Rust) to install and manage the
-**llama.cpp backend from the [PrismML-Eng](https://github.com/PrismML-Eng/llama.cpp) fork**
-(`prism` branch, Bonsai 2 models):
+Windows app (Tauri 2 + React + Rust) to install and manage a
+**llama.cpp `llama-server` backend from any GitHub repo that publishes compatible Windows releases**.
 
-- **Backend**: downloads prebuilt binaries from GitHub Releases
-  (CPU / CUDA / Vulkan / HIP, auto-detected), never builds from source.
-  Multiple versions side by side in `bin/<tag>/<flavor>/`, persisted default
+- **Backend**: configurable GitHub source (default `ggml-org/llama.cpp`, presets include `PrismML-Eng/llama.cpp` and `lemonade-sdk/llamacpp-rocm`, custom `owner/repo` supported). Downloads prebuilt binaries from GitHub Releases
+  (CPU / CUDA / Vulkan / HIP/ROCm, auto-detected), never builds from source.
+  Multiple versions side by side in `bin/<owner>__<repo>/<tag>/<flavor>/`, persisted default
   (`bin/default.txt`), install stops a running server first, delete refused
-  while running, switching default restarts the server on the new binary.
+  while running, switching default restarts the server on the new binary. Repos without usable GitHub release assets are reported as unavailable.
+  Each installed binary is probed with `--list-devices` and the Backend tab
+  shows the GPU it really sees (or a warning when a GPU build sees none:
+  a backend DLL that fails to load silently leaves you on the CPU).
+  A release that publishes several builds of one flavor (for example one
+  ROCm zip per GPU arch) is listed as a **Binary** choice, so the build for
+  your card is selected instead of whichever asset GitHub returns first.
+  On Windows AMD the official repo's ROCm build needs a full ROCm SDK
+  (`hipblas.dll`), so **Vulkan** is the suggested flavor there; a fork that
+  bundles rocBLAS (`PrismML-Eng`) keeps HIP.
 - **Model router (default)**: the server starts with **no model loaded**;
   each OpenAI client picks the model per request via the `model` field, and
   llama-server loads it on first use. Every model gets a short **alias**
@@ -58,8 +66,8 @@ npm run tauri build
 
 ## App data
 
-`%APPDATA%/com.bonsai.manager/` (bundle identifier): `bin/<tag>/<flavor>/`
-(+ `bin/default.txt` for the default backend), `models/`,
+`%APPDATA%/com.bonsai.manager/` (bundle identifier): `bin/<owner>__<repo>/<tag>/<flavor>/`
+(+ `bin/default.txt` and `bin/source.json` for backend selection), `models/`,
 `logs/llama-server.log`, UI presets in `localStorage`.
 
 ## Tests
