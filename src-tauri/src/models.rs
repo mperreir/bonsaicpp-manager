@@ -196,6 +196,26 @@ fn subdir_for_repo(repo: &str) -> String {
     }
 }
 
+/// Destination of a repo file inside its repo folder. A repo can publish
+/// files in subdirectories (`gram/x.gguf`), so the whole relative path is
+/// kept — but only plain components: `..`, an absolute path or a drive
+/// prefix would escape the models folder.
+fn dest_for(dest_dir: &std::path::Path, filename: &str) -> Option<std::path::PathBuf> {
+    let mut out = dest_dir.to_path_buf();
+    // Split on both separators by hand: `\` is a separator only on Windows,
+    // and a HF filename must mean the same thing on every platform.
+    for part in filename.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return None;
+        }
+        out.push(part);
+    }
+    (out != dest_dir).then_some(out)
+}
+
 #[tauri::command]
 pub async fn download_model_file(
     app: AppHandle,
@@ -206,7 +226,13 @@ pub async fn download_model_file(
     let root = models_root(&app)?;
     let dest_dir = root.join(subdir_for_repo(&repo));
     std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let dest = dest_dir.join(&filename);
+    let dest = dest_for(&dest_dir, &filename)
+        .ok_or_else(|| msg(lang_of(&app), Msg::ModelsPathOutside))?;
+    // The file may live in a subdirectory of the repo (`gram/…`): create it,
+    // otherwise the first write fails with os error 3 (path not found).
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     if dest.exists() {
         return Ok(dest.to_string_lossy().to_string());
     }
@@ -367,5 +393,33 @@ mod tests {
         assert_eq!(subdir_for_repo("prism-ml/Ternary-Bonsai-2-27B-gguf"), "Ternary-Bonsai-2-27B-gguf");
         assert_eq!(subdir_for_repo("owner/my model:v2"), "my_model_v2");
         assert_eq!(subdir_for_repo(""), "misc");
+    }
+
+    #[test]
+    fn nested_filename_keeps_its_subdirectory() {
+        let dir = std::path::Path::new("models").join("repo");
+        assert_eq!(
+            dest_for(&dir, "gram/Qwen4-35B-A3B-ngram-Q8_0.gguf").unwrap(),
+            dir.join("gram").join("Qwen4-35B-A3B-ngram-Q8_0.gguf")
+        );
+        // Windows accepts `\` too, and both separators mix in the wild.
+        assert_eq!(
+            dest_for(&dir, "a\\b/c.gguf").unwrap(),
+            dir.join("a").join("b").join("c.gguf")
+        );
+        assert_eq!(dest_for(&dir, "plain.gguf").unwrap(), dir.join("plain.gguf"));
+    }
+
+    #[test]
+    fn filename_cannot_escape_the_repo_dir() {
+        let dir = std::path::Path::new("models").join("repo");
+        assert!(dest_for(&dir, "../evil.gguf").is_none());
+        assert!(dest_for(&dir, "gram/../../evil.gguf").is_none());
+        assert!(dest_for(&dir, "C:\\abs.gguf").is_none());
+        // A leading separator is normalized away: it stays inside the folder.
+        assert_eq!(dest_for(&dir, "/abs.gguf").unwrap(), dir.join("abs.gguf"));
+        assert!(dest_for(&dir, "").is_none());
+        assert!(dest_for(&dir, ".").is_none());
+        assert!(dest_for(&dir, "..").is_none());
     }
 }
