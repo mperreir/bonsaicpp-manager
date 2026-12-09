@@ -33,7 +33,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
 
   const refreshLocal = async () => {
     try {
-      setLocal(await api.listLocalModels());
+      setLocal(await api.listModelGroups());
     } catch (e) {
       setError(String(e));
     }

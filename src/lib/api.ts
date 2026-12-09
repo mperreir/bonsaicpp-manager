@@ -306,6 +306,8 @@ export const api = {
     invoke<InstalledBackend[]>("delete_backend", { source, tag, flavor }),
   parseHelp: () => invoke<HelpSchema>("parse_server_help"),
   listLocalModels: () => invoke<LocalModel[]>("list_local_models"),
+  /// One row per repo folder (the Models page); `listLocalModels` is raw.
+  listModelGroups: () => invoke<LocalModel[]>("list_model_groups"),
   modelMetaMap: () => invoke<Record<string, ModelMeta>>("model_meta_map"),
   fetchModelMeta: (path: string, repo: string, token?: string) =>
     invoke<ModelMeta>("fetch_model_meta", { path, repo, token: token ?? null }),

@@ -95,7 +95,7 @@
     "downloading": "Downloading…",
     "progressDone": "{{file}}: done.",
     "errNoneFound": "No .gguf found in this repo.",
-    "confirmDelete": "Delete {{path}}?",
+    "confirmDelete": "Delete model {{path}} and every file in its folder?",
     "infoTitle": "Model information",
     "load": "Load",
     "unload": "Unload",

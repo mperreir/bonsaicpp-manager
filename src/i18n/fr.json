@@ -95,7 +95,7 @@
     "downloading": "Téléchargement…",
     "progressDone": "{{file}} : terminé.",
     "errNoneFound": "Aucun .gguf trouvé dans ce repo.",
-    "confirmDelete": "Supprimer {{path}} ?",
+    "confirmDelete": "Supprimer le modèle {{path}} et tous les fichiers de son dossier ?",
     "infoTitle": "Informations sur le modèle",
     "load": "Charger",
     "unload": "Décharger",

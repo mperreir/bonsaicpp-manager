@@ -238,6 +238,7 @@ pub fn run() {
             router::set_router_config,
             router::reload_router_models,
             models::list_local_models,
+            models::list_model_groups,
             models::list_remote_files,
             models::download_model_file,
             models::delete_model_file,

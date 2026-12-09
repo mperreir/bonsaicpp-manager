@@ -90,16 +90,10 @@ fn quant_of(name: &str, lang: Lang) -> String {
     }
 }
 
-#[tauri::command]
-pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String> {
-    let root = models_root(&app)?;
+/// Every file under the models root with its size.
+fn walk_models(root: &std::path::Path) -> Result<Vec<(std::path::PathBuf, u64)>, String> {
     let mut out = vec![];
-    if !root.exists() {
-        return Ok(out);
-    }
-    // Read the metadata cache once, not once per file.
-    let cache = crate::model_meta::all(&app);
-    let mut stack = vec![root];
+    let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?;
         for e in entries.flatten() {
@@ -107,19 +101,119 @@ pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String
             if p.is_dir() {
                 stack.push(p);
             } else if p.is_file() {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                let path = p.to_string_lossy().to_string();
-                out.push(LocalModel {
-                    meta: cache.get(&path).cloned(),
-                    file: path,
-                    size_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
-                    quant: quant_of(&name, lang_of(&app)),
-                });
+                out.push((p, e.metadata().map(|m| m.len()).unwrap_or(0)));
             }
         }
     }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn list_local_models(app: AppHandle) -> Result<Vec<LocalModel>, String> {
+    let root = models_root(&app)?;
+    if !root.exists() {
+        return Ok(vec![]);
+    }
+    // Read the metadata cache once, not once per file.
+    let cache = crate::model_meta::all(&app);
+    let lang = lang_of(&app);
+    let mut out: Vec<LocalModel> = walk_models(&root)?
+        .into_iter()
+        .map(|(p, size)| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let path = p.to_string_lossy().to_string();
+            LocalModel {
+                meta: cache.get(&path).cloned(),
+                file: path,
+                size_bytes: size,
+                quant: quant_of(&name, lang),
+            }
+        })
+        .collect();
     out.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
     Ok(out)
+}
+
+/// The unit the Models list shows and deletes: the repo folder under the
+/// models root. A file sitting directly in the root is its own group.
+fn group_of(root: &std::path::Path, file: &std::path::Path) -> std::path::PathBuf {
+    let rel = file.strip_prefix(root).unwrap_or(file);
+    let mut comps = rel.components();
+    match (comps.next(), comps.next()) {
+        (Some(first), Some(_)) => root.join(first.as_os_str()),
+        _ => file.to_path_buf(),
+    }
+}
+
+/// Not a model: a vision projector or an ngram cache.
+fn is_companion(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("mmproj") || n.contains("ngram")
+}
+
+/// Higher is a better row representative. Split parts are one model: the
+/// first part names it, so it wins over `-00002-of-…`.
+fn rank(path: &std::path::Path, size: u64) -> (u8, bool, u64) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let gguf = name.ends_with(".gguf");
+    let score = if gguf && !is_companion(&name) {
+        2
+    } else if gguf {
+        1
+    } else {
+        0
+    };
+    (score, name.contains("-00001-of-"), size)
+}
+
+/// One row per group: the representing file and the group's total size
+/// (a split model's parts add up, and the companions are on disk too).
+fn group_files(root: &std::path::Path, files: Vec<(std::path::PathBuf, u64)>) -> Vec<(std::path::PathBuf, u64)> {
+    let mut groups: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, u64)>> =
+        std::collections::HashMap::new();
+    for (p, size) in files {
+        groups.entry(group_of(root, &p)).or_default().push((p, size));
+    }
+    let mut out: Vec<(std::path::PathBuf, u64)> = groups
+        .into_values()
+        .map(|files| {
+            let total = files.iter().map(|(_, s)| s).sum();
+            let main = files
+                .into_iter()
+                .max_by_key(|(p, s)| rank(p, *s))
+                .map(|(p, _)| p)
+                .unwrap_or_default();
+            (main, total)
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out
+}
+
+/// The Models page list: one entry per repo folder instead of every GGUF it
+/// holds (split parts, mmproj, ngram…). `list_local_models` stays the raw
+/// file list for callers that need every file (the router picker).
+#[tauri::command]
+pub async fn list_model_groups(app: AppHandle) -> Result<Vec<LocalModel>, String> {
+    let root = models_root(&app)?;
+    if !root.exists() {
+        return Ok(vec![]);
+    }
+    let cache = crate::model_meta::all(&app);
+    let lang = lang_of(&app);
+    Ok(group_files(&root, walk_models(&root)?)
+        .into_iter()
+        .map(|(p, size)| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let path = p.to_string_lossy().to_string();
+            LocalModel {
+                meta: cache.get(&path).cloned(),
+                file: path,
+                size_bytes: size,
+                quant: quant_of(&name, lang),
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -347,31 +441,52 @@ pub async fn delete_model_file(app: AppHandle, path: String) -> Result<(), Strin
     if !p.starts_with(&root) {
         return Err(msg(lang_of(&app), Msg::ModelsPathOutside));
     }
-    std::fs::remove_file(&p).map_err(|e| e.to_string())?;
-    crate::model_meta::forget(&app, &path);
-
-    // Remove empty parent directories up to the models root, so deleting the
-    // last file of a repo does not leave an empty folder behind.
-    let mut dir = p.parent();
-    while let Some(d) = dir {
-        if d == root {
-            break;
+    // The Models list shows one row per repo folder, so its companions
+    // (split parts, mmproj, ngram) go with it. A file sitting directly in
+    // the models root is alone: never delete the root's other models.
+    let folder = match group_of(&root, &p) {
+        dir if dir != p => Some(dir),
+        _ => None,
+    };
+    let mut gone = vec![];
+    match &folder {
+        Some(dir) => {
+            gone = walk_models(dir)?.into_iter().map(|(f, _)| f).collect();
+            std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let empty = std::fs::read_dir(d)
-            .map(|mut it| it.next().is_none())
-            .unwrap_or(false);
-        if !empty {
-            break;
+        None => {
+            std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+            gone.push(p.clone());
+            // Remove empty parent directories up to the models root, so
+            // deleting the last file of a repo leaves no empty folder.
+            let mut dir = p.parent();
+            while let Some(d) = dir {
+                if d == root {
+                    break;
+                }
+                let empty = std::fs::read_dir(d)
+                    .map(|mut it| it.next().is_none())
+                    .unwrap_or(false);
+                if !empty {
+                    break;
+                }
+                let _ = std::fs::remove_dir(d);
+                dir = d.parent();
+            }
         }
-        let _ = std::fs::remove_dir(d);
-        dir = d.parent();
+    }
+    for f in &gone {
+        crate::model_meta::forget(&app, &f.to_string_lossy());
     }
 
     // A deleted GGUF must disappear from the router registry too, otherwise
     // the preset still exposes a file that no longer exists.
     let mut cfg = crate::router::load(&app);
     let before = cfg.models.len();
-    cfg.models.retain(|m| m.model_path != path);
+    cfg.models.retain(|m| match &folder {
+        Some(dir) => !std::path::Path::new(&m.model_path).starts_with(dir),
+        None => m.model_path != path,
+    });
     if cfg.models.len() != before {
         crate::router::save(&app, &cfg)?;
         crate::router::write_preset(&app, &cfg)?;
@@ -427,5 +542,54 @@ mod tests {
         assert!(dest_for(&dir, "").is_none());
         assert!(dest_for(&dir, ".").is_none());
         assert!(dest_for(&dir, "..").is_none());
+    }
+
+    #[test]
+    fn one_row_per_folder_prefers_the_model_gguf() {
+        let root = std::path::Path::new("models");
+        let repo = root.join("Repo");
+        let rows = group_files(
+            root,
+            vec![
+                (repo.join("model-00002-of-00002.gguf"), 10),
+                (repo.join("model-00001-of-00002.gguf"), 10),
+                (repo.join("mmproj-model.gguf"), 1),
+                (repo.join("ngram").join("model-ngram-Q8_0.gguf"), 20),
+            ],
+        );
+        assert_eq!(rows.len(), 1);
+        // The first split part names the model; the companions are not it.
+        assert_eq!(rows[0].0, repo.join("model-00001-of-00002.gguf"));
+        // The size is the folder's: parts and companions take disk too.
+        assert_eq!(rows[0].1, 41);
+    }
+
+    #[test]
+    fn a_folder_of_companions_still_shows_one_row() {
+        let root = std::path::Path::new("models");
+        let repo = root.join("Repo");
+        let rows = group_files(
+            root,
+            vec![
+                (repo.join("mmproj-model.gguf"), 1),
+                (repo.join("ngram").join("model-ngram-Q8_0.gguf"), 20),
+            ],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, repo.join("ngram").join("model-ngram-Q8_0.gguf"));
+        assert_eq!(rows[0].1, 21);
+    }
+
+    #[test]
+    fn files_at_the_root_are_their_own_rows() {
+        let root = std::path::Path::new("models");
+        let rows = group_files(
+            root,
+            vec![(root.join("a.gguf"), 1), (root.join("b.gguf"), 2)],
+        );
+        assert_eq!(rows.len(), 2);
+        // Sorted by size, largest first.
+        assert_eq!(rows[0].0, root.join("b.gguf"));
+        assert_eq!(rows[1].0, root.join("a.gguf"));
     }
 }

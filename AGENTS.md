@@ -361,7 +361,13 @@ OpenAI `model` field (or `?model=` on GET endpoints).
   `.cell-actions`). Remote (download-list) sizes come from the repo tree
   endpoint (`list_remote_files` → `tree_sizes`): the `siblings` list only
   carries names. Best effort — a failed tree call leaves every size `None`
-  and the list still works; the size is rendered only when known.
+  and the list still works; the size is rendered only when known. The local
+  list is `list_model_groups`, **one row per repo folder** (`group_files`:
+  companions such as `mmproj`/`ngram` are not models, split parts are one
+  model named by `-00001-of-`, size = folder total); `list_local_models`
+  stays the raw file list for the router picker, and `delete_model_file`
+  deletes the whole folder of a row (only itself when the file sits directly
+  in the models root).
 - **Backend page**: installed-backends table first (matches Models layout),
   `BackendPage` takes `preset`/`extraArgs`/`status`/`setServer` from `App` so
   switching default restarts a running server on the new binary with the
