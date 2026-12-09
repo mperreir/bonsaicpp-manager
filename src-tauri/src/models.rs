@@ -50,7 +50,13 @@ struct HfTreeEntry {
 /// names. Best effort — a failure leaves every size `None` and the list
 /// still works (same philosophy as the metadata cache).
 async fn tree_sizes(repo: &str, token: Option<String>) -> std::collections::HashMap<String, u64> {
-    let url = format!("https://huggingface.co/api/models/{}/tree/main", repo);
+    // `recursive=1` is required: the tree endpoint is non-recursive by
+    // default and only lists top-level entries, so files inside a repo
+    // subdirectory (`ngram/…`) would have no size.
+    let url = format!(
+        "https://huggingface.co/api/models/{}/tree/main?recursive=1",
+        repo
+    );
     let mut req = reqwest::Client::new().get(&url);
     if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
         req = req.bearer_auth(t);
