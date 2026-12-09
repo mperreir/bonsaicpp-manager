@@ -8,9 +8,9 @@ use super::prom::read_ctrs;
 use super::types::{Activity, ModelActivity, StatsState, SINGLE_MODEL_KEY};
 
 /// Which model's numbers the page shows: the one decoding right now, else
-/// the one that last served a request, else — in single-model mode — the
-/// only target there is. `None` when a router has served nothing since
-/// start-up.
+/// the one prefilling right now, else the one that last served a request,
+/// else — in single-model mode — the only target there is. `None` when a
+/// router has nothing active and has served nothing since start-up.
 pub(crate) fn choose_index(
     outs: &[(String, String, ModelOut)],
     last_served: Option<&String>,
@@ -18,6 +18,17 @@ pub(crate) fn choose_index(
 ) -> Option<usize> {
     outs.iter()
         .position(|(_, _, o)| o.active_slots.iter().any(|s| s.phase == "decode"))
+        .or_else(|| {
+            // A model prefilling right now is active too. The very first
+            // request of a freshly loaded router has nothing decoding and no
+            // history yet (`last_served = None`), so without this the
+            // selection fell through to nothing and the flat live fields were
+            // skipped — the prefill speed never appeared, though the history
+            // (kept) did. Decode stays first: an ongoing generation is never
+            // displaced by a request just starting.
+            outs.iter()
+                .position(|(_, _, o)| o.active_slots.iter().any(|s| s.phase == "prefill"))
+        })
         .or_else(|| {
             outs.iter()
                 .position(|(k, _, _)| last_served == Some(k))

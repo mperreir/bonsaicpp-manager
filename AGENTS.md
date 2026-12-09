@@ -331,9 +331,17 @@ OpenAI `model` field (or `?model=` on GET endpoints).
   on the same row.
 - **NEVER let "no model selected" discard the model list**
   (`stats/activity.rs`). `choose_index` picks which model's *flat* numbers
-  the Stats page shows: decoding first, else the last model that served a
-  request, else — **single-model mode only** — the one target there is. A
-  router that has not served a request since start-up selects **nothing** —
+  the Stats page shows: decoding first, else **prefilling** right now, else
+  the last model that served a request, else — **single-model mode only** —
+  the one target there is. The prefill step matters: the very first request
+  of a freshly loaded router has nothing decoding and no history yet
+  (`last_served = None`), so without it the selection fell through to nothing
+  and the flat live fields were skipped — the prefill speed never appeared
+  while the history (kept) did. Decode stays first, so an ongoing generation
+  is never displaced by a request just starting. Covered by
+  `first_prefill_is_selected_so_live_speed_shows`. A
+  router that has nothing active and has not served a request since start-up
+  selects **nothing** —
   and that used to `return Activity::empty(router)`, whose `models` is
   empty. The statuses come from `GET /models`, not from the traffic, so a
   fresh router lost them: no topbar chip, and the Models tab had no

@@ -92,6 +92,45 @@ fn single_model_stays_selected_when_idle() {
     assert_eq!(choose_index(&[], None, true), None);
 }
 
+/// One polled model with a single active slot in the given phase.
+fn out_phase(alias: &str, phase: &str) -> (String, String, ModelOut) {
+    let (_, _, mut o) = out(alias, false);
+    o.active_slots.push(SlotLive {
+        id: 0,
+        phase: phase.to_string(),
+        prompt_done: 0,
+        prompt_total: 0,
+        decoded: 0,
+        live_tps: None,
+    });
+    (alias.to_string(), "loaded".to_string(), o)
+}
+
+/// Regression: the very first prefill of a freshly loaded router. Nothing is
+/// decoding and the history is still empty (`last_served = None`), so the
+/// selection used to fall through to nothing and the flat live fields were
+/// skipped — the prefill speed never appeared, while the history (kept) did.
+/// A prefilling model is active and must be selected, after a decoding one.
+#[test]
+fn first_prefill_is_selected_so_live_speed_shows() {
+    // Prefill only, no history: selected (was None before the fix).
+    let outs = vec![out_phase("qwen", "prefill")];
+    assert_eq!(choose_index(&outs, None, false), Some(0));
+
+    // Decode still wins over a prefilling model: an ongoing generation is
+    // never displaced by a request just starting.
+    let outs = vec![out_phase("a", "prefill"), out_phase("b", "decode")];
+    assert_eq!(choose_index(&outs, None, false), Some(1));
+
+    // A prefilling model wins over the last served one (it is active now).
+    let outs = vec![out_phase("a", "prefill"), out("b", false)];
+    assert_eq!(choose_index(&outs, Some(&"b".to_string()), false), Some(0));
+
+    // Idle router with no traffic is still nothing to select.
+    let outs = vec![out("a", false), out("b", false)];
+    assert_eq!(choose_index(&outs, None, false), None);
+}
+
 
 fn sample(prompt_n: u64, prompt_ms: f64, predicted_n: u64, predicted_ms: f64) -> TimingSample {
     TimingSample {
