@@ -56,6 +56,9 @@ pub async fn send_test_prompt(
         .build()
         .map_err(|e| e.to_string())?;
     let base = format!("http://127.0.0.1:{port}");
+    // Router mode: the row must name the model it was sent to, like every
+    // other row (single-model mode keeps `None`, the legacy key).
+    let router = super::endpoint::is_router(&client, &base).await;
     let models: serde_json::Value = client
         .get(format!("{base}/v1/models"))
         .send()
@@ -72,6 +75,9 @@ pub async fn send_test_prompt(
         .and_then(|m| m.get("id"))
         .and_then(|i| i.as_str())
         .unwrap_or("default");
+    // Tag the row with the model the test prompt went to; in router mode the
+    // server answers for one alias, so the row names it like every other row.
+    let tagged_model = if router { Some(model_id.to_string()) } else { None };
     let body = serde_json::json!({
         "model": model_id,
         "messages": [{"role": "user", "content": "Dis juste bonjour."}],
@@ -101,7 +107,7 @@ pub async fn send_test_prompt(
     };
     let sample = TimingSample {
         at: chrono::Local::now().to_rfc3339(),
-        model: None,
+        model: tagged_model,
         prompt_n,
         prompt_ms,
         prompt_tps: match (prompt_n, prompt_ms) {

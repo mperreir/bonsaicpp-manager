@@ -48,16 +48,26 @@ pub(crate) fn lookup_log_timings(
     }
 }
 
-/// alias -> instance port, from the router's own log lines:
-/// `srv  proxy_reques: proxying request to model <alias> on port <p>`.
+/// alias -> instance port, from the router's own log lines. Two wordings
+/// carry an instance's port, and this fork emits only the first:
+/// - `load: spawning server instance with name=<alias> on port <p>`
+///   (measured on b13047 — its log holds **no** "proxying request" line,
+///   so parsing that wording alone left every lookup unattributed: task ids
+///   restart in every instance, and two instances share `task 0`);
+/// - `proxy_reques: proxying request to model <alias> on port <p>`
+///   (other builds).
 /// This is what lets `lookup_log_timings` attribute a `print_timing` line
-/// to the right model (task ids restart in every instance).
+/// to the right model. Last occurrence wins: a respawn changes the port.
 /// Pure parser, tested.
 pub(crate) fn parse_model_ports(log_text: &str) -> HashMap<String, u16> {
     let mut out: HashMap<String, u16> = HashMap::new();
     for line in log_text.lines() {
-        if let Some(rest) = line.split_once("proxying request to model ") {
-            if let Some((alias, tail)) = rest.1.split_once(" on port ") {
+        let rest = line
+            .split_once("spawning server instance with name=")
+            .or_else(|| line.split_once("proxying request to model "))
+            .map(|(_, tail)| tail);
+        if let Some(rest) = rest {
+            if let Some((alias, tail)) = rest.split_once(" on port ") {
                 if let Ok(p) = tail.trim().parse::<u16>() {
                     out.insert(alias.trim().to_string(), p);
                 }

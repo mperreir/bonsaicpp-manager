@@ -126,8 +126,13 @@ pub(crate) fn poll_model(
             ctx_used += prompt_total + decoded;
 
             if processing {
-                let fresh = prev.is_none()
-                    || matches!((prev.as_ref().and_then(|p| p.task), task), (Some(a), Some(b)) if a != b);
+                // A task appearing where the slot had none — the first
+                // request of a freshly loaded model, whose idle anchor saw
+                // no task yet — is a fresh task: `None -> Some` must not
+                // pass for a continuation, or the counter window stays
+                // unanchored and `first_seen` keeps the anchor instant,
+                // diluting the prefill into load time.
+                let fresh = prev.is_none() || prev.as_ref().and_then(|p| p.task) != task;
                 saw_fresh = saw_fresh || fresh;
                 // Previous task preempted with no closing poll: close it
                 // here, otherwise it is lost.
@@ -163,6 +168,12 @@ pub(crate) fn poll_model(
                                 port,
                             );
                             if has_speeds(&s) {
+                                // Carry the model from the start: the
+                                // catch-up replay replaces the history row
+                                // with this sample, and a `None` model here
+                                // would erase the row's name.
+                                let mut s = s;
+                                s.model = model.clone();
                                 finished.push(s.clone());
                                 // Wide window: counters are flushed
                                 // with a variable delay (several seconds).
@@ -337,6 +348,10 @@ pub(crate) fn poll_model(
                             port,
                         );
                         if has_speeds(&s) {
+                            // Carry the model from the start (see above):
+                            // the catch-up replay keeps the row's name.
+                            let mut s = s;
+                            s.model = model.clone();
                             finished.push(s.clone());
                             // Wide window: counters are flushed
                             // with a variable delay (several seconds).
@@ -499,8 +514,9 @@ pub(crate) fn poll_model(
         None
     };
 
+    // The model tag is set where the samples are built (the catch-up
+    // replays carry it too); only normalization + dedupe happen here.
     for mut s in finished {
-        s.model = model.clone();
         push_history_into(hist, &mut s);
     }
     // Catch-up: counters may be flushed just after our closing poll's

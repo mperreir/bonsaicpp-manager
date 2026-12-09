@@ -190,18 +190,11 @@ fn group_files(root: &std::path::Path, files: Vec<(std::path::PathBuf, u64)>) ->
     out
 }
 
-/// The Models page list: one entry per repo folder instead of every GGUF it
-/// holds (split parts, mmproj, ngram…). `list_local_models` stays the raw
-/// file list for callers that need every file (the router picker).
-#[tauri::command]
-pub async fn list_model_groups(app: AppHandle) -> Result<Vec<LocalModel>, String> {
-    let root = models_root(&app)?;
-    if !root.exists() {
-        return Ok(vec![]);
-    }
-    let cache = crate::model_meta::all(&app);
-    let lang = lang_of(&app);
-    Ok(group_files(&root, walk_models(&root)?)
+/// `LocalModel` rows out of (representing file, group total size) pairs.
+fn to_local_rows(app: &AppHandle, pairs: Vec<(std::path::PathBuf, u64)>) -> Vec<LocalModel> {
+    let cache = crate::model_meta::all(app);
+    let lang = lang_of(app);
+    pairs
         .into_iter()
         .map(|(p, size)| {
             let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
@@ -213,7 +206,39 @@ pub async fn list_model_groups(app: AppHandle) -> Result<Vec<LocalModel>, String
                 quant: quant_of(&name, lang),
             }
         })
-        .collect())
+        .collect()
+}
+
+/// The Models page list: one entry per repo folder instead of every GGUF it
+/// holds (split parts, mmproj, ngram…). `list_local_models` stays the raw
+/// file list for callers that need every file.
+#[tauri::command]
+pub async fn list_model_groups(app: AppHandle) -> Result<Vec<LocalModel>, String> {
+    let root = models_root(&app)?;
+    if !root.exists() {
+        return Ok(vec![]);
+    }
+    Ok(to_local_rows(&app, group_files(&root, walk_models(&root)?)))
+}
+
+/// The router picker list: the same rows as the Models page (one per repo
+/// folder, the representative GGUF), minus folders whose representative is
+/// a companion (mmproj, ngram table): the router exposes models, not the
+/// parts they ship with. A split model is offered once, under its first
+/// part — the renamed ngram table sharing the folder is not a second model.
+#[tauri::command]
+pub async fn list_router_models(app: AppHandle) -> Result<Vec<LocalModel>, String> {
+    let root = models_root(&app)?;
+    if !root.exists() {
+        return Ok(vec![]);
+    }
+    Ok(to_local_rows(
+        &app,
+        group_files(&root, walk_models(&root)?)
+            .into_iter()
+            .filter(|(p, _)| !is_companion(&p.file_name().unwrap_or_default().to_string_lossy()))
+            .collect(),
+    ))
 }
 
 #[tauri::command]

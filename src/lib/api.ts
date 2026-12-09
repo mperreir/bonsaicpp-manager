@@ -308,6 +308,9 @@ export const api = {
   listLocalModels: () => invoke<LocalModel[]>("list_local_models"),
   /// One row per repo folder (the Models page); `listLocalModels` is raw.
   listModelGroups: () => invoke<LocalModel[]>("list_model_groups"),
+  /// Router picker: the Models-page rows minus companion-only folders
+  /// (mmproj, ngram) — a split model is offered once, under its first part.
+  listRouterModels: () => invoke<LocalModel[]>("list_router_models"),
   modelMetaMap: () => invoke<Record<string, ModelMeta>>("model_meta_map"),
   fetchModelMeta: (path: string, repo: string, token?: string) =>
     invoke<ModelMeta>("fetch_model_meta", { path, repo, token: token ?? null }),

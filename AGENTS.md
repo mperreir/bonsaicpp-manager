@@ -132,6 +132,14 @@ on 2026-10-17). One concern per file, tests in `tests.rs`:
   stays alive until speeds, cache AND spec are all resolved
   (`Pending::resolved`); a new task (`fresh`) replays the old window
   once for spec only (safe attribution) before handing over. Parallel requests: `shared` flag, observed window.
+- **The first request of a loaded model is fresh** (`poll.rs`): its slot is
+  anchored while idle with no `id_task` yet, and a task appearing where the
+  slot had none (`None -> Some`) must count as a new task — otherwise the
+  counter window stays unanchored and `first_seen` dilutes the prefill into
+  load time. The catch-up replay also keeps the row's **model name**:
+  `pending.wall` carries the alias (set where the sample is built), so
+  amending never erases it (nor `last_served`, which drives auto-selection).
+  Covered by `first_request_on_an_idle_anchor_is_a_fresh_task`.
 - **History duplicates**: `push_history_into` normalizes ms to 2 decimals and drops a
   sample identical to the last 3 (test request seen via `timings` + slot).
 
@@ -182,7 +190,9 @@ OpenAI `model` field (or `?model=` on GET endpoints).
 - **Log attribution**: task ids restart per instance, so `print_timing` lines
   are attributed by the `[<port>]` prefix (`lookup_log_timings(path, task,
   port)`); `parse_model_ports` builds alias → instance port from
-  `proxying request to model <alias> on port <p>`. Instance lines go to
+  `load: spawning server instance with name=<alias> on port <p>` — the
+  wording this fork actually emits (its log holds **no** "proxying request"
+  line; both wordings are parsed, last occurrence wins). Instance lines go to
   **stdout**, router lines to **stderr** (the app merges both into
   `logs/llama-server.log`). Auto-selection = a decoding model, else the last
   one that served a request.
@@ -190,8 +200,10 @@ OpenAI `model` field (or `?model=` on GET endpoints).
   `sleeping`. `--sleep-idle-seconds` unloads **per instance** (measured);
   `--models-max` evicts LRU (default 4).
 - UI: the **Router tab** (`RouterPage` + `RouterEditor`) is the single place
-  for routing — it lists **every** downloaded model with a checkbox (ticked
-  = exposed, with an editable alias + parameters) plus `models_max` /
+  for routing — it lists **every** downloaded model (one row per repo folder,
+  `list_router_models`: never mmproj / ngram / non-first split parts) with a
+  checkbox (ticked = exposed, with an editable alias + parameters) plus
+  `models_max` /
   `sleep_idle_seconds`. The Server tab keeps Simple + Expert only; the Models
   tab only downloads/deletes, and its "Utiliser" button appears only when the
   router is **not** active (single-model fallback). Stats tab shows model
@@ -365,7 +377,10 @@ OpenAI `model` field (or `?model=` on GET endpoints).
   list is `list_model_groups`, **one row per repo folder** (`group_files`:
   companions such as `mmproj`/`ngram` are not models, split parts are one
   model named by `-00001-of-`, size = folder total); `list_local_models`
-  stays the raw file list for the router picker, and `delete_model_file`
+  stays the raw list, unused by the frontend; the router picker reads
+  `list_router_models` — the same rows minus companion-only folders (a split
+  model is offered once, under its first part; the renamed ngram table is not
+  a second model), and `delete_model_file`
   deletes the whole folder of a row (only itself when the file sits directly
   in the models root).
 - **Backend page**: installed-backends table first (matches Models layout),

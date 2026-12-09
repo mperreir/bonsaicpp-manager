@@ -47,7 +47,10 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
 
   useEffect(() => {
     api.parseHelp().then(setSchema).catch(() => setSchema(null));
-    api.listLocalModels().then(setLocal).catch(() => setLocal([]));
+    // One row per model (repo folder representative): a split model is
+    // offered once, under its first part — never its mmproj or its renamed
+    // ngram table, which are not models to expose.
+    api.listRouterModels().then(setLocal).catch(() => setLocal([]));
   }, []);
 
   /// Options usable as overrides: known to the `--help` schema and not

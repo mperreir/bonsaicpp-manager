@@ -5,14 +5,14 @@
 
 use super::*;
 use super::activity::choose_index;
-use super::poll::ModelOut;
+use super::poll::{poll_model, ModelOut};
 use super::types::SlotLive;
 use super::endpoint::{hist_row_mut, parse_models_list, urlencode};
 use super::log::{lookup_log_timings, parse_model_ports, parse_ms_n};
 use super::prom::parse_metric;
 use super::rate::{hold_or_stale, prefill_over, window_rate, STALE_SECS};
 use super::sample::{cache_pair, close_sample, push_history, session_cache, with_counters};
-use super::types::{Ctr, Pending, PrevSlot, TimingSample};
+use super::types::{Ctr, Pending, PollAvg, PrevSlot, SimpleTrack, TimingSample};
 
 /// One polled model with the given decoding state.
 fn out(alias: &str, decoding: bool) -> (String, String, ModelOut) {
@@ -127,6 +127,20 @@ fn router_model_ports_ignore_other_lines() {
     let log = "[49574] I slot print_timing: id  3 | task 5 | n_gen = 100\n\
                I srv  proxy_reques: proxying request to model  on port \n";
     assert!(parse_model_ports(log).is_empty());
+}
+
+#[test]
+fn spawn_lines_name_the_instance_port() {
+    // The wording measured on b13047: the router logs every instance spawn,
+    // and its log holds no "proxying request" line at all — parsing that
+    // wording alone left every lookup unattributed (task ids restart in
+    // every instance, so two instances share `task 0`).
+    let log = "4.11.751.988 I srv          load: spawning server instance with name=qwen4-35b-a3b on port 61837
+240.39.819.628 I srv           run: instance name=qwen4-35b-a3b exited with status 0
+247.30.338.480 I srv          load: spawning server instance with name=qwen4-35b-a3b on port 51053";
+    let m = parse_model_ports(log);
+    // The respawn updates the port (last occurrence wins).
+    assert_eq!(m.get("qwen4-35b-a3b").copied(), Some(51053));
 }
 
 #[test]
@@ -442,4 +456,75 @@ fn history_drops_duplicates() {
     assert_eq!(state.hist.lock().unwrap().len(), 1);
     push_history(&state, sample(4, 139.31, 31, 933.36));
     assert_eq!(state.hist.lock().unwrap().len(), 2);
+}
+
+/// Regression: the first request of a freshly loaded model. Its slot was
+/// anchored while idle with no `id_task` yet; when task 0 appeared, the
+/// `None -> Some` transition used to pass for a continuation: the counter
+/// window stayed unanchored and `first_seen` kept the anchor instant, so
+/// the prefill diluted into load time (and with a stale baseline the
+/// request lost its prefill outright). The catch-up replay must also keep
+/// the row's model name.
+#[test]
+fn first_request_on_an_idle_anchor_is_a_fresh_task() {
+    let mut track = SimpleTrack::default();
+    let mut avg = PollAvg::default();
+    let mut hist: Vec<TimingSample> = vec![];
+    let t0 = std::time::Instant::now();
+    let d2 = std::time::Duration::from_secs(2);
+    // No counters anywhere: the wall-clock phases decide, so the test reads
+    // exactly what a request's window looks like.
+    let no_ctr = Ctr::default();
+
+    // Poll 1: model loaded, slot idle, no task yet — the anchor a freshly
+    // loaded model gets before its first request.
+    let idle0 = serde_json::json!([{ "id": 0, "is_processing": false, "n_ctx": 4096 }]);
+    poll_model("m", &mut track, &mut avg, &mut hist, "", Some(&idle0), no_ctr, None, None, t0);
+    assert!(hist.is_empty());
+
+    // Poll 2 (t0+2 s): the first request appears — task 0 on the anchored
+    // slot, mid-prefill.
+    let pre = serde_json::json!([{
+        "id": 0, "is_processing": true, "id_task": 0, "n_ctx": 4096,
+        "n_prompt_tokens": 1000, "n_prompt_tokens_processed": 500,
+        "n_prompt_tokens_cache": 0, "next_token": [{ "n_decoded": 0 }]
+    }]);
+    let out = poll_model("m", &mut track, &mut avg, &mut hist, "", Some(&pre), no_ctr, None, None, t0 + d2);
+    assert!(out.active_slots.iter().any(|s| s.phase == "prefill"));
+
+    // Poll 3 (t0+4 s): generation started — the prefill end latches here.
+    let dec = serde_json::json!([{
+        "id": 0, "is_processing": true, "id_task": 0, "n_ctx": 4096,
+        "n_prompt_tokens": 1000, "n_prompt_tokens_processed": 1000,
+        "n_prompt_tokens_cache": 0, "next_token": [{ "n_decoded": 20 }]
+    }]);
+    poll_model("m", &mut track, &mut avg, &mut hist, "", Some(&dec), no_ctr, None, None, t0 + d2 * 2);
+
+    // Poll 4 (t0+6 s): the request finished — the idle slot keeps the
+    // prompt total but resets the processed/decoded counters, like a real one.
+    let idle = serde_json::json!([{
+        "id": 0, "is_processing": false, "id_task": 0, "n_ctx": 4096,
+        "n_prompt_tokens": 1000, "n_prompt_tokens_processed": 0,
+        "n_prompt_tokens_cache": 0, "next_token": [{ "n_decoded": 0 }]
+    }]);
+    poll_model("m", &mut track, &mut avg, &mut hist, "", Some(&idle), no_ctr, None, None, t0 + d2 * 3);
+
+    assert_eq!(hist.len(), 1, "the first request must reach the history");
+    let row = &hist[0];
+    assert_eq!(row.model, Some("m".to_string()), "the row must carry the alias");
+    assert_eq!(row.prompt_n, Some(1000));
+    // Prefill window = [task appearance, generation start] = 2 s → 500 t/s,
+    // not [anchor, generation start] = 4 s → 250 t/s.
+    assert!(
+        row.prompt_tps.unwrap() > 400.0,
+        "prefill must not dilute into the anchor time, got {:?}", row.prompt_tps
+    );
+    assert_eq!(row.predicted_n, Some(20));
+    assert!((row.predicted_tps.unwrap() - 10.0).abs() < 1.0);
+
+    // The catch-up replay (pending still unresolved: no spec counters with
+    // spec disabled) must not erase the model name.
+    poll_model("m", &mut track, &mut avg, &mut hist, "", Some(&idle), no_ctr, None, None, t0 + d2 * 4);
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].model, Some("m".to_string()), "catch-up must keep the model name");
 }
