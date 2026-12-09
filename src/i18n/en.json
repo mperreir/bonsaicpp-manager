@@ -235,6 +235,7 @@
     "modelsHelp": "Only ticked models are reachable through the API. Untick one to drop it from the router: its alias and parameters are kept.",
     "noLocal": "No downloaded model. Head to the Models tab to fetch one.",
     "aliasTitle": "Name of the model for API calls (\"model\" field)",
+    "exposeAria": "Expose \"{{name}}\" in the router",
     "saving": "saving…",
     "loadOnStartup": "Load at startup",
     "modelsMax": "Models loaded at once",

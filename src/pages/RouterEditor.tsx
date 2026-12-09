@@ -218,35 +218,40 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
       {local.map((file) => {
         const entry = router.models.find((m) => m.model_path === file.file);
         const on = entry?.routed ?? false;
+        const base = file.file.split(/[\\/]/).pop();
         return (
           <div key={file.file} className="router-model">
             <div className="row">
-              <label className="row">
-                <input
-                  type="checkbox"
-                  checked={on}
-                  disabled={busy}
-                  onChange={(e) => setRouted(file.file, e.target.checked)}
-                />
-                {on && entry ? (
-                  <>
-                    <DeferredInput
-                      className="mono alias"
-                      value={entry.alias}
-                      title={t("router.aliasTitle")}
-                      onCommit={(v) => {
-                        const clean = sanitizeAlias(v) || entry.alias;
-                        if (clean !== entry.alias) patchModel(entry.alias, { alias: clean });
-                      }}
-                    />
-                    <span className="muted small mono ellipsis" title={file.file}>
-                      {file.file.split(/[\\/]/).pop()}
-                    </span>
-                  </>
-                ) : (
-                  <span className="mono">{file.file.split(/[\\/]/).pop()}</span>
-                )}
-              </label>
+              {/* The checkbox is standalone: the model name must NOT be inside
+                  a <label> wrapping it, or clicking the name toggles the
+                  exposure (and clicking the alias field to edit it would too).
+                  Only the box itself toggles; it carries an aria-label since
+                  it no longer has a textual label. */}
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={busy}
+                aria-label={t("router.exposeAria", { name: entry?.alias ?? base })}
+                onChange={(e) => setRouted(file.file, e.target.checked)}
+              />
+              {on && entry ? (
+                <>
+                  <DeferredInput
+                    className="mono alias"
+                    value={entry.alias}
+                    title={t("router.aliasTitle")}
+                    onCommit={(v) => {
+                      const clean = sanitizeAlias(v) || entry.alias;
+                      if (clean !== entry.alias) patchModel(entry.alias, { alias: clean });
+                    }}
+                  />
+                  <span className="muted small mono ellipsis" title={file.file}>
+                    {base}
+                  </span>
+                </>
+              ) : (
+                <span className="mono">{base}</span>
+              )}
               <span className="spacer" />
               {on && entry && (
                 <>

@@ -235,6 +235,7 @@
     "modelsHelp": "Seuls les modèles cochés sont accessibles via l'API. Décochez-en un pour le retirer du routeur : son alias et ses paramètres sont conservés.",
     "noLocal": "Aucun modèle téléchargé. Rendez-vous dans l'onglet Modèles pour en télécharger un.",
     "aliasTitle": "Nom du modèle pour les appels API (champ \"model\")",
+    "exposeAria": "Exposer « {{name}} » dans le routeur",
     "saving": "enregistrement…",
     "loadOnStartup": "Charger au démarrage",
     "modelsMax": "Modèles chargés simultanément",
