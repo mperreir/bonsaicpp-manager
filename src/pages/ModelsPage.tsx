@@ -344,7 +344,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
         <h3>{t("models.downloadTitle")}</h3>
         <div className="row">
           <label className="grow">{t("models.repo")}
-            <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/repo" />
+            <input value={repo} onChange={(e) => setRepo(e.target.value)} onFocus={(e) => e.target.select()} placeholder="owner/repo" />
           </label>
           <label>{t("models.token")}
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="hf_…" />
