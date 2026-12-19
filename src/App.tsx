@@ -12,6 +12,7 @@ import AboutPage from "./pages/AboutPage";
 import StatsPage from "./pages/StatsPage";
 import LogsPage from "./pages/LogsPage";
 import { useStats } from "./hooks/useStats";
+import { Icon, type IconName } from "./lib/icons";
 import "./styles.css";
 
 type Tab = "backend" | "serveur" | "modeles" | "routeur" | "stats" | "logs" | "parametres" | "apropos";
@@ -299,17 +300,17 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="side">
-        <div className="brand">Bonsai.cpp Manager</div>
+        <div className="brand"><span className="brand-ic"><Icon name="leaf" size={18} /></span>Bonsai.cpp Manager</div>
         <nav>
           {/* Reading order: the backend provides the binary, the server runs
               it, then the models it can serve, then how they are routed.
               The Router tab only exists in router mode — the single-model
               fallback ignores the registry entirely, so there is nothing
               to configure there. */}
-          {([["backend", t("nav.backend")], ["serveur", t("nav.server")], ["modeles", t("nav.models")], ["routeur", t("nav.router")], ["stats", t("nav.stats")], ["logs", t("nav.logs")], ["parametres", t("nav.settings")], ["apropos", t("nav.about")]] as [Tab, string][])
+          {([["backend", t("nav.backend"), "box"], ["serveur", t("nav.server"), "server"], ["modeles", t("nav.models"), "chip"], ["routeur", t("nav.router"), "router"], ["stats", t("nav.stats"), "chart"], ["logs", t("nav.logs"), "list"], ["parametres", t("nav.settings"), "gear"], ["apropos", t("nav.about"), "info"]] as [Tab, string, IconName][])
             .filter(([id]) => id !== "routeur" || routerMode)
-            .map(([id, label]) => (
-              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>
+            .map(([id, label, icon]) => (
+              <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}><Icon name={icon} size={16} /><span>{label}</span></button>
             ))}
         </nav>
       </aside>
@@ -327,17 +328,23 @@ export default function App() {
             </span>
           ))}
           {gpu && gpu.total_bytes > 0 && (
-            <span className="muted" title={`${gpu.adapter} — budget ${fmtBytes(gpu.budget_bytes)}`}>
-              • GPU {fmtBytes(gpu.used_bytes)} / {fmtBytes(gpu.total_bytes)}
+            <span className="gpu" title={`${gpu.adapter} — budget ${fmtBytes(gpu.budget_bytes)}`}>
+              <Icon name="chip" size={14} />
+              <span>GPU {fmtBytes(gpu.used_bytes)} / {fmtBytes(gpu.total_bytes)}</span>
+              <span className="bar gpu-bar" aria-hidden="true">
+                <i style={{ width: `${Math.min(100, (gpu.used_bytes / gpu.total_bytes) * 100)}%` }} />
+              </span>
             </span>
           )}
           <span className="spacer" />
           {serverUrl && (
-            <button onClick={openServer} title={serverUrl}>
+            <button className="btnic" onClick={openServer} title={serverUrl}>
+              <Icon name="external" size={14} />
               {t("topbar.open", { host: serverUrl.replace("http://", "") })}
             </button>
           )}
-          <button onClick={toggleServer} className="primary" disabled={!status.running && !preset.model_path && !routerActive} title={!status.running && !preset.model_path && !routerActive ? t("topbar.chooseModelFirst") : ""}>
+          <button onClick={toggleServer} className="primary btnic" disabled={!status.running && !preset.model_path && !routerActive} title={!status.running && !preset.model_path && !routerActive ? t("topbar.chooseModelFirst") : ""}>
+            <Icon name={status.running ? "stop" : "play"} size={13} />
             {status.running ? t("topbar.stop") : t("topbar.start")}
           </button>
         </header>

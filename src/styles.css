@@ -12,6 +12,11 @@
   --ok: #188038;
   --warn: #b06000;
   --err: #c5221f;
+  --radius: 8px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --series-decode: #1a73e8;
+  --series-prefill: #e8710a;
+  --grid: rgba(26, 29, 33, 0.10);
   --mono: Consolas, "Cascadia Mono", monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -24,6 +29,11 @@
     --border: #3c4043;
     --accent: #8ab4f8;
     --accent-fg: #202124;
+    --ok: #5fbb77;
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    --series-decode: #8ab4f8;
+    --series-prefill: #f0a35e;
+    --grid: rgba(232, 234, 237, 0.12);
   }
 }
 * { box-sizing: border-box; }
@@ -42,12 +52,16 @@ body {
   display: flex; flex-direction: column;
   padding: 10px 8px;
 }
-.brand { font-weight: 600; font-size: 14px; padding: 4px 8px 12px; }
+.brand { font-weight: 600; font-size: 14px; padding: 4px 8px 12px; display: flex; align-items: center; gap: 8px; }
+.brand-ic { display: inline-flex; color: var(--accent); flex: none; }
 .side nav { display: flex; flex-direction: column; gap: 2px; }
 .side nav button {
   text-align: left; background: none; border: none; color: var(--text);
   padding: 7px 10px; border-radius: 4px; cursor: pointer; font-size: 13px;
+  display: flex; align-items: center; gap: 9px;
 }
+.side nav button svg { flex: none; opacity: 0.8; }
+.side nav button.active svg { opacity: 1; }
 .side nav button:hover { background: var(--border); }
 .side nav button.active { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .sidefoot { margin-top: auto; padding: 8px; }
@@ -63,7 +77,8 @@ body {
 .page h2 { margin: 4px 0 12px; font-size: 17px; }
 .card {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 6px; padding: 12px 14px; margin-bottom: 12px;
+  border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px;
+  box-shadow: var(--shadow);
 }
 .card h3 { margin: 0 0 10px; font-size: 14px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
@@ -84,6 +99,12 @@ button {
 button:hover { background: var(--border); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
 button:disabled { opacity: 0.55; cursor: default; }
+/* Icon + text buttons (topbar, table actions): the icon is decorative, the
+   label stays. Never on `.wload` — its fixed-width sizer owns the layout. */
+button.btnic { display: inline-flex; align-items: center; gap: 6px; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
 /* Charger / Décharger never show together, but both appear across rows, so
    they share a width. `.wsizer` (the longest label) is in the flow and
    `.wlabel` out of it, so the button is as wide as the longest label in any
@@ -108,17 +129,22 @@ input:disabled, select:disabled { opacity: 0.5; cursor: default; }
   border-radius: 4px; padding: 8px; overflow-x: auto; white-space: pre-wrap;
 }
 .log { max-height: calc(100vh - 330px); min-height: 140px; overflow-y: auto; }
-/* Fill variants: the page takes the full content height, the card stretches,
-   and only the data zone scrolls inside — the zone always reaches the
-   bottom of the page (history table, server log). */
+/* Fill variants (Logs page only): the page takes the full content height,
+   the card stretches, and only the data zone scrolls inside — the zone
+   always reaches the bottom of the page. The Stats page used to work this
+   way too, but the live chart pushed it past the viewport height and the
+   history card (the only compressible child) collapsed to zero: title
+   visible, rows invisible. It scrolls as a normal page now, and its table
+   zone keeps its own capped scroll (`.tblscroll`). */
 .content:has(> .page.fill) { padding-bottom: 12px; }
 .page.fill { display: flex; flex-direction: column; height: 100%; }
 .card.fill { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .log.fill { flex: 1 1 auto; height: auto; max-height: none; min-height: 120px; }
-.tblscroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; border-radius: 4px; }
+.tblscroll { max-height: calc(100vh - 360px); min-height: 120px; overflow-y: auto; border-radius: 4px; }
 .tblscroll thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
 table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.tbl th, table.tbl td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.tbl tbody tr:hover td { background: color-mix(in srgb, var(--text) 4%, transparent); }
 table.tbl tr.modified td:first-child { font-weight: 600; }
 /* Bold marks the row, not its buttons: the action column inherits it and
    every button of the marked row grows, so the column stops lining up. */
@@ -139,6 +165,7 @@ button.ibtn {
   color: var(--muted); vertical-align: middle;
 }
 button.ibtn:hover, button.ibtn.on { border-color: var(--accent); color: var(--accent); }
+button.ibtn svg { display: block; }
 tr.inforow td { background: var(--bg); padding: 10px 8px; }
 .infopanel { border-left: 3px solid var(--accent); padding-left: 10px; }
 .infopanel dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0 0 8px; }
@@ -181,6 +208,8 @@ tr.inforow td { background: var(--bg); padding: 10px 8px; }
 input.alias { width: 140px; }
 .router-model { border-top: 1px solid var(--border); padding: 8px 0; }
 .router-model:first-of-type { border-top: 0; }
+/* Exposed model: a left rule inside the existing padding — no layout shift when toggled. */
+.router-model.on { box-shadow: inset 3px 0 0 var(--ok); border-radius: 0 6px 6px 0; }
 .alert { padding: 8px 12px; border-radius: 4px; margin-bottom: 10px; }
 .alert.error { border: 1px solid var(--err); }
 .alert.warn { border: 1px solid var(--warn); }
@@ -249,8 +278,34 @@ button.picker-row:hover { background: var(--border); }
 .statgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
 .stat {
   background: var(--panel); border: 1px solid var(--border);
-  border-radius: 6px; padding: 10px 12px;
+  border-radius: var(--radius); padding: 10px 12px;
   display: flex; flex-direction: column; gap: 2px;
+  box-shadow: var(--shadow);
 }
-.stat .label { font-size: 11px; color: var(--muted); }
+.stat .label { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
 .stat .value { font-size: 20px; font-weight: 600; }
+/* Proportion bars (contexte, VRAM topbar) and the Stats curves. */
+.bar {
+  height: 6px; border-radius: 3px; margin-top: 6px; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.3s ease; }
+.gpu { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.gpu-bar { width: 64px; margin-top: 0; flex: none; }
+.spark { width: 100%; height: 26px; display: block; margin-top: 4px; }
+.spark polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-decode polyline { stroke: var(--series-decode); }
+.spark-prefill polyline { stroke: var(--series-prefill); }
+.spark-cache polyline { stroke: var(--ok); }
+.livechart { width: 100%; height: auto; display: block; }
+.livechart .series-decode { stroke: var(--series-decode); fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.livechart .series-prefill { stroke: var(--series-prefill); fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.livechart .area-decode { fill: var(--series-decode); opacity: 0.12; }
+.livechart .area-prefill { fill: var(--series-prefill); opacity: 0.10; }
+.livechart .gridline { stroke: var(--grid); stroke-width: 1; }
+.livechart .chart-text { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.chart-head h3 { margin: 0; }
+.legend { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.legend .lg { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.lg-decode { background: var(--series-decode); }
+.lg-prefill { background: var(--series-prefill); }

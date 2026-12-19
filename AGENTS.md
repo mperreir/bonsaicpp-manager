@@ -629,3 +629,17 @@ the `ⓘ` button in the Models tab (`ModelsPage.panel`).
     parameter search box so a value could not be typed. Focus effect keyed on
     `[open]`; the Escape listener keeps `[open, onClose]` (re-registering has
     no visible side effect).
+22. **Icons & charts (UI refresh, "Évolution douce")**: `src/lib/icons.tsx`
+   (`Icon`, inline SVG stroke icons, decorative `aria-hidden` — always paired
+   with a text label or an `aria-label`). Never put an icon inside `.wload`
+   (its fixed-width sizer owns the layout). The Stats curves are hand-drawn
+   SVG (`pages/StatsChart.tsx`, no chart dependency), fed by `useStats.live`:
+   a ref-held 60 s ring published with a plain `setState` in `poll()` —
+   never accumulated inside a setState updater (#7). Prefill and decode are
+   drawn on separate rows with their own scales (a prefill is ~20× a decode;
+   one shared axis would flatten it). Theme still follows Windows
+   (`prefers-color-scheme`); series colours are the `--series-*` tokens.
+   The Stats page is **not** `.fill` any more: the chart pushed it past the
+   viewport height and the history card (the only compressible child)
+   collapsed to zero height — count in the title, no rows. It scrolls as a
+   normal page; `.tblscroll` keeps its own capped scroll.

@@ -195,7 +195,9 @@
     "colModel": "Model",
     "model": "Model",
     "modelAuto": "Auto",
-    "showing": "(showing: {{alias}})"
+    "showing": "(showing: {{alias}})",
+    "chartTitle": "Live speeds (last 60 seconds)",
+    "chartEmpty": "Chart filling in — it builds up as polls come in (0.5 s while generating)."
   },
   "router": {
     "pageTitle": "Model router",

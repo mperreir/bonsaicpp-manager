@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { HelpOption } from "../lib/api";
 import { aliasHint, bareKey, isNegKey, kindOf, optionOfKey, paramName } from "../lib/paramHelp";
 import ParamValueEditor from "./ParamValueEditor";
+import { Icon } from "../lib/icons";
 
 interface Props {
   /// `[ini key, value]` — the parameters explicitly set, in the order they
@@ -67,7 +68,7 @@ export default function DefinedParams({ entries, options, onSet, canTurnOff }: P
                 {opt?.description || (opt === null && t("router.unknownParam", { key }))}
               </td>
               <td>
-                <button onClick={() => onSet(key, undefined)}>{t("router.remove")}</button>
+                <button className="btnic" onClick={() => onSet(key, undefined)}><Icon name="x" size={13} />{t("router.remove")}</button>
               </td>
             </tr>
           );
@@ -81,7 +82,8 @@ export default function DefinedParams({ entries, options, onSet, canTurnOff }: P
 export function AddParamButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   const { t } = useTranslation();
   return (
-    <button onClick={onClick} disabled={disabled} title={t("router.addParamTitle")}>
+    <button className="btnic" onClick={onClick} disabled={disabled} title={t("router.addParamTitle")}>
+      <Icon name="plus" size={14} />
       {t("router.addParam")}
     </button>
   );

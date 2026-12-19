@@ -2,6 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Activity, type ServerStatus } from "../lib/api";
 
+/// One live sample for the Stats curves: the speeds of ONE poll, kept in a
+/// short ring (60 s) so the page can draw them. Frontend-only eye candy —
+/// the backend stays the source of truth for every number shown as text.
+export interface LivePoint {
+  at: number;
+  prefill: number | null;
+  decode: number | null;
+  cache: number | null;
+  ctx_used: number;
+}
+
+const LIVE_WINDOW_MS = 60_000;
+const LIVE_MAX = 240;
+
 /// Stats polling at App level: survives tab switches and hiding
 /// to the tray (the Stats tab itself unmounts). Single loop.
 ///
@@ -24,6 +38,12 @@ export function useStats(status: ServerStatus) {
   const lastTip = useRef("");
   const pollRunning = useRef(false);
   const activityRef = useRef<Activity | null>(null);
+  /// Live-curve buffer: held in a ref and published with a plain setState
+  /// (never accumulated inside a setState updater — StrictMode replays
+  /// updaters in dev and would duplicate or drop points).
+  const liveRef = useRef<LivePoint[]>([]);
+  const liveKey = useRef("");
+  const [live, setLive] = useState<LivePoint[]>([]);
   const tooltipOnRef = useRef(tooltipOn);
   tooltipOnRef.current = tooltipOn;
   const { t } = useTranslation();
@@ -54,6 +74,23 @@ export function useStats(status: ServerStatus) {
       setActivity(a);
       activityRef.current = a;
       setError("");
+      // Feed the curve buffer (a new port starts a fresh curve).
+      const key = String(status.port);
+      if (liveKey.current !== key) {
+        liveKey.current = key;
+        liveRef.current = [];
+      }
+      const now = Date.now();
+      const prev = liveRef.current[liveRef.current.length - 1];
+      if (!prev || now - prev.at >= 300) {
+        const cutoff = now - LIVE_WINDOW_MS;
+        const next = [
+          ...liveRef.current.filter((p) => p.at >= cutoff),
+          { at: now, prefill: a.prefill_tps, decode: a.decode_tps, cache: a.cache_live, ctx_used: a.ctx_used },
+        ].slice(-LIVE_MAX);
+        liveRef.current = next;
+        setLive(next);
+      }
       // Tooltip: decode speed when decoding, else just "ready".
       // (Prefill-only phases are brief; the tooltip stays quiet.)
       if (tooltipOnRef.current) {
@@ -116,7 +153,7 @@ export function useStats(status: ServerStatus) {
   };
 
   return {
-    activity, error, busyTest,
+    activity, error, busyTest, live,
     tooltipOn, setTooltipOn, pollMs, setPollMs, pollDuration, sendTest,
   };
 }

@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { fmtPct, fmtPctRatio, fmtSecs, fmtSpec, fmtTps, numLocale, type ServerStatus } from "../lib/api";
+import { Icon } from "../lib/icons";
+import { LiveChart, Sparkline } from "./StatsChart";
 import type { StatsBundle } from "../hooks/useStats";
 
 interface Props {
@@ -16,11 +18,16 @@ export default function StatsPage({ status, stats }: Props) {
   const ctxMax = activity?.ctx_max ?? null;
   const ctxUsed = activity?.ctx_used ?? 0;
   const ctxPct = ctxMax && ctxMax > 0 ? Math.min(100, (ctxUsed / ctxMax) * 100) : null;
+  // Series for the sparklines (the ring buffer lives in `useStats`).
+  const live = stats.live;
+  const prefillSeries = live.map((p) => p.prefill);
+  const decodeSeries = live.map((p) => p.decode);
+  const cacheSeries = live.map((p) => p.cache);
   const { t } = useTranslation();
   const loc = numLocale();
 
   return (
-    <div className="page fill">
+    <div className="page">
       <h2>{t("stats.title")}</h2>
       {error && <div className="alert error">{error}</div>}
       {!status.running ? (
@@ -49,19 +56,22 @@ export default function StatsPage({ status, stats }: Props) {
           <p className="muted small seclabel">{t("stats.live")}</p>
           <div className="statgrid">
             <div className="stat">
-              <span className="label">{t("stats.prefill")}</span>
+              <span className="label"><Icon name="bolt" size={13} />{t("stats.prefill")}</span>
               <span className="value">{fmtTps(activity?.prefill_tps)}</span>
+              <Sparkline values={prefillSeries} className="spark-prefill" />
             </div>
             <div className="stat">
-              <span className="label">{t("stats.decode")}</span>
+              <span className="label"><Icon name="activity" size={13} />{t("stats.decode")}</span>
               <span className="value">{fmtTps(activity?.decode_tps)}</span>
+              <Sparkline values={decodeSeries} className="spark-decode" />
             </div>
             <div className="stat">
-              <span className="label">{t("stats.promptCache")}</span>
+              <span className="label"><Icon name="database" size={13} />{t("stats.promptCache")}</span>
               <span className="value">{fmtPct(activity?.cache_live)}</span>
+              <Sparkline values={cacheSeries} className="spark-cache" />
             </div>
             <div className="stat">
-              <span className="label">{t("stats.activeSlots")}</span>
+              <span className="label"><Icon name="layers" size={13} />{t("stats.activeSlots")}</span>
               <span className="value">{activity?.active_slots.length ?? "—"}</span>
               <span className="muted small">
                 {activity && activity.active_slots.length > 0
@@ -75,7 +85,7 @@ export default function StatsPage({ status, stats }: Props) {
               </span>
             </div>
             <div className="stat">
-              <span className="label">{t("stats.context")}</span>
+              <span className="label"><Icon name="layers" size={13} />{t("stats.context")}</span>
               <span className="value">
                 {activity ? ctxUsed.toLocaleString(loc) : "—"}
                 <span className="muted small"> / {ctxMax != null ? ctxMax.toLocaleString(loc) : "—"}</span>
@@ -83,8 +93,27 @@ export default function StatsPage({ status, stats }: Props) {
               <span className="muted small">
                 {ctxPct != null ? t("stats.ctxUsed", { pct: ctxPct.toFixed(1) }) : t("stats.ctxWaiting")}
               </span>
+              {ctxPct != null && (
+                <div className="bar" role="img" aria-label={t("stats.ctxUsed", { pct: ctxPct.toFixed(1) })}>
+                  <i style={{ width: `${ctxPct}%` }} />
+                </div>
+              )}
             </div>
           </div>
+
+          <section className="card">
+            <div className="row chart-head">
+              <h3>{t("stats.chartTitle")}</h3>
+              <span className="spacer" />
+              <span className="legend"><i className="lg lg-prefill" />{t("stats.prefill")}</span>
+              <span className="legend"><i className="lg lg-decode" />{t("stats.decode")}</span>
+            </div>
+            {live.length > 1 ? (
+              <LiveChart points={live} prefillLabel={t("stats.prefill")} decodeLabel={t("stats.decode")} />
+            ) : (
+              <p className="muted small">{t("stats.chartEmpty")}</p>
+            )}
+          </section>
 
           <p className="muted small seclabel">{t("stats.avg")}</p>
           <div className="statgrid">
@@ -125,7 +154,7 @@ export default function StatsPage({ status, stats }: Props) {
             </div>
           </div>
 
-          <section className="card fill">
+          <section className="card">
             <h3>{t("stats.history", { n: history.length })}</h3>
             {history.length === 0 ? (
               <p className="muted">{t("stats.historyEmpty")}</p>

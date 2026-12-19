@@ -195,7 +195,9 @@
     "colModel": "Modèle",
     "model": "Modèle",
     "modelAuto": "Auto",
-    "showing": "(affichage : {{alias}})"
+    "showing": "(affichage : {{alias}})",
+    "chartTitle": "Vitesses en direct (60 dernières secondes)",
+    "chartEmpty": "Courbe en cours de remplissage — elle se construit au fil des lectures (0,5 s en génération)."
   },
   "router": {
     "pageTitle": "Routeur de modèles",

@@ -10,6 +10,7 @@ import DefinedParams, { AddParamButton } from "./DefinedParams";
 import ParamModal from "./ParamModal";
 import ReasoningControl from "./ReasoningControl";
 import SchemaBrowser from "./SchemaBrowser";
+import { Icon } from "../lib/icons";
 import { readReasoning, writeKwarg } from "../lib/chatKwargs";
 
 interface Props {
@@ -220,7 +221,7 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
         const on = entry?.routed ?? false;
         const base = file.file.split(/[\\/]/).pop();
         return (
-          <div key={file.file} className="router-model">
+          <div key={file.file} className={`router-model${on ? " on" : ""}`}>
             <div className="row">
               {/* The checkbox is standalone: the model name must NOT be inside
                   a <label> wrapping it, or clicking the name toggles the
@@ -264,9 +265,10 @@ export default function RouterEditor({ router, setRouter, saveRouter, serverPort
                     {t("router.loadOnStartup")}
                   </label>
                   {editing === entry.alias ? (
-                    <button onClick={() => setEditing(null)}>{t("router.done")}</button>
+                    <button className="btnic" onClick={() => setEditing(null)}><Icon name="check" size={14} />{t("router.done")}</button>
                   ) : (
-                    <button onClick={() => setEditing(entry.alias)}>
+                    <button className="btnic" onClick={() => setEditing(entry.alias)}>
+                      <Icon name="sliders" size={14} />
                       {t("router.params", { n: entry.overrides.length })}
                     </button>
                   )}

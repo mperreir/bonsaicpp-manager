@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, fmtBytes, numLocale, DEFAULT_REPO, type LocalModel, type ModelMeta, type RemoteFile } from "../lib/api";
+import { Icon } from "../lib/icons";
 
 export default function ModelsPage({ selected, hasRouter, loadedByPath, running, port, onSelect, onStart, onStop, onRefreshRouter }: {
   selected: string;
@@ -291,9 +292,11 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
                       <button
                         className={`ibtn${open === m.file ? " on" : ""}`}
                         title={t("models.infoTitle")}
+                        aria-label={t("models.infoTitle")}
+                        aria-expanded={open === m.file}
                         onClick={() => setOpen(open === m.file ? null : m.file)}
                       >
-                        i
+                        <Icon name="info" size={14} />
                       </button>
                     </td>
                     <td><code>{m.quant}</code></td>
@@ -322,7 +325,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
                             <span className="wlabel">{t("models.unload")}</span>
                           </button>
                         )}
-                        <button onClick={() => remove(m.file)}>{t("common.delete")}</button>
+                        <button className="btnic" onClick={() => remove(m.file)}><Icon name="trash" size={14} />{t("common.delete")}</button>
                       </div>
                     </td>
                   </tr>
@@ -337,7 +340,7 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
             </tbody>
           </table>
         )}
-        <div className="row"><button onClick={refreshLocal}>{t("common.refresh")}</button></div>
+        <div className="row"><button className="btnic" onClick={refreshLocal}><Icon name="refresh" size={14} />{t("common.refresh")}</button></div>
       </section>
 
       <section className="card">
@@ -349,7 +352,8 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
           <label>{t("models.token")}
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="hf_…" />
           </label>
-          <button onClick={listRemote} disabled={busy === "list"}>
+          <button className="btnic" onClick={listRemote} disabled={busy === "list"}>
+            <Icon name="search" size={14} />
             {busy === "list" ? t("models.listing") : t("models.list")}
           </button>
         </div>
@@ -374,7 +378,8 @@ export default function ModelsPage({ selected, hasRouter, loadedByPath, running,
               ))}
             </ul>
             <div className="row">
-              <button onClick={downloadChecked} disabled={busy === "dl" || checked.size === 0} className="primary">
+              <button onClick={downloadChecked} disabled={busy === "dl" || checked.size === 0} className="primary btnic">
+                <Icon name="download" size={14} />
                 {busy === "dl" ? t("models.downloading") : t("models.downloadBtn", { n: checked.size })}
               </button>
             </div>
